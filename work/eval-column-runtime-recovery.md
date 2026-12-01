@@ -1,9 +1,9 @@
 ---
 id: eval-column-runtime-recovery
 title: 套件列间耦合历史仿真运行环境恢复
-scope: rl_exp/tools/diagnose/column_coupling_probe.py
+scope: tools/diagnose/column_coupling_probe.py
 status: open
-landing: acceptance/records, rl_exp/tools/diagnose/column_coupling_probe.py
+landing: acceptance/records, tools/diagnose/column_coupling_probe.py
 next: 追索历史运行环境来源并验证恢复；无法确认的部分保留缺口。
 close_when: 新上下文对照历史身份与恢复运行证据审核，未完成不关闭。
 evidence: acceptance/records/2026-10-28-eval-column-coupling-repair.md

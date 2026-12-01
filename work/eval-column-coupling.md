@@ -1,9 +1,9 @@
 ---
 id: eval-column-coupling
 title: 套件列间耦合：几何没变的列也会随别的列改变读数
-scope: ablation_harness
+scope: evaluation
 status: in_progress
-landing: ablation_harness/eval.py, ablation_harness/suites.py, rl_exp/tools/diagnose/column_coupling_probe.py, acceptance/records
+landing: evaluation/eval.py, evaluation/suites.py, tools/diagnose/column_coupling_probe.py, acceptance/records
 next: 执行者处理汇总一致性与机制归因缺口，完成验证后申请独立重审。
 close_when: 独立审核确认单变量探针及机制归因、复读链和规则工具去向。
 depends_on: eval-column-runtime-recovery

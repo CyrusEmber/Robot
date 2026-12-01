@@ -1,9 +1,9 @@
 ---
 id: lizard2-round-feet
 title: lizard2 固定圆头足替换脚板
-scope: rl_exp/blender/scripts, rl_exp/tools/diagnose, rl_exp/robots, acceptance/records
+scope: blender/scripts, tools/diagnose, robots, acceptance/records
 status: in_progress
-landing: rl_exp/blender/scripts/lizard2_round_feet_candidate.py, rl_exp/blender/scripts/lizard2_round_feet_export.py, rl_exp/tools/diagnose/lizard2_round_feet_usd.py, rl_exp/tools/diagnose/lizard2_round_feet_probe.py, rl_exp/tools/verify/test_lizard2_round_feet.py, acceptance/records
+landing: blender/scripts/lizard2_round_feet_candidate.py, blender/scripts/lizard2_round_feet_export.py, tools/diagnose/lizard2_round_feet_usd.py, tools/diagnose/lizard2_round_feet_probe.py, tests/test_lizard2_round_feet.py, acceptance/records
 next: 执行者按 v7 接口实测范围交训练项；接触、受载及未覆盖 reset 组合仍留原事项，不自动训练。
 close_when: 新上下文按正文“关闭条件”核验落点与证据；有缺口不关闭。
 evidence: acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/records/2026-11-03-lizard2-v7-round-feet.md, acceptance/records/2026-10-30-lizard2-round-feet-plan-review.md, acceptance/records/2026-10-30-lizard2-foot-plan-closure-review.md
