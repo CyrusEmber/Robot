@@ -1,17 +1,18 @@
 # rl_exp/out 退网说明（2026-12-02）
 
-`rl_exp/out/` 是旧的本机输出根（不入库）。2026-12-02 随训练输出根迁到仓根 `runs/` 压缩归档，原目录删除。本文说明两个 zip 里有什么、各管什么，不是完整性清单，不记摘要。
+`rl_exp/out/` 是旧的本机输出根（不入库）。2026-12-02 随训练输出根迁到仓根 `runs/` 压缩归档，原目录删除。本文说明三个 zip 里有什么、各管什么，不是完整性清单，不记摘要。
 
 - 退网前 HEAD：`78cafbe`
 - 归档包（本机，不入库，在 `archive/`）：
   - `rl_exp-out-retired-20261202.zip`：`out/` 除 `archive/pre-refactor` 外的全部，741 文件，约 192 MB（含两个旧 zip）。
   - `rl_exp-out-pre-refactor-20261202.zip`：`out/archive/pre-refactor`，6128 文件，约 5.28 GB（压缩后 1.29 GB）。
-- 解压：两个都解压到仓根，包内路径是 `rl_exp/out/...`，复原即原位置。
+  - `rl_exp-palm-spatial-retired-20261202.zip`：`rl_exp/lizard2_palm_spatial/`，37 文件，约 6.3 MB，说明见文末。
+- 解压：三个都解压到仓根，包内路径是 `rl_exp/...`，复原即原位置。
 - 打包后核对过：`testzip` 通过，文件名、字节数、CRC32 与原件逐个一致。
 
 ## 先看这个：已知限制
 
-- 圆足导出脚本 `tests/round_feet_provenance/lizard2_round_feet_export.py:32,33` 引用的两份上游 blend，打包前磁盘上就不存在：
+- 圆足导出脚本 `lizard2_round_feet_export.py:32,33`（已退网，只在 git 历史）引用的两份上游 blend，打包前磁盘上就不存在：
   - `rl_exp/out/lizard2_two_axis_20261029/candidate01/lizard2_two_axis.blend`
   - `rl_exp/out/lizard2_e_spatial_20261015/palm_spatial.blend`
   - 所以该脚本在归档前已不能端到端重跑，解压 zip 也不会复原它们。
@@ -41,3 +42,12 @@
 ## 大包 `rl_exp-out-pre-refactor-20261202.zip`
 
 `archive/pre-refactor/` 是 2026-11-24 退网的旧树的本地归档，内含 `ablation_harness/`、`rl_exp/`（含旧 blender 样本和 `tools/`）、`work/`、`manifest.json`、`manifest-part2.json` 与 `ucode.elf`。`manifest*.json` 记录每个文件的原路径、sha256 和 git blob。恢复口径见 `acceptance/records/2026-11-24-legacy-entrypoint-cleanup.md#恢复口径`。多个 work 用 `rl_exp/out/archive/pre-refactor/...` 路径引用其中的旧 work 与旧脚本，解压后这些路径仍成立。
+
+## 掌足母本包 `rl_exp-palm-spatial-retired-20261202.zip`
+
+`rl_exp/lizard2_palm_spatial/` 的归档，原先入库，2026-12-02 随 `rl_exp/` 一并移除，共 37 个文件、6,330,674 字节：1 个 `lizard2_palm_spatial.urdf` 加 36 个 `.obj` 网格（`meshes/collision` 与 `meshes/visual` 各 18 个）。解压到仓根即复原 `rl_exp/lizard2_palm_spatial/`。
+
+- 它是旧单轴掌足机体的母本，包含 wrist/ankle 脚板网格。正式资产 `robots/lizard2/round_feet/assets` 自成一体，现役训评不引用它。
+- 它只喂圆足球足生成链（`tools/diagnose/lizard2_round_feet.py`、圆足 Blender 导出脚本、6 条 URDF builder 用例）。这条链已于同日退网，脚本只在 git 历史（删除前提交）里。
+- 打包后核对过：`testzip` 通过，37 个文件的大小与 CRC32 与原件逐个一致；少放一个文件的副本比对变红。
+- zip 不入库。原文件在 git 历史里仍可取，zip 是离线副本。

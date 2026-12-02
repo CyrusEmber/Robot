@@ -24,11 +24,6 @@
 # Diagnostic evidence hashes bind original bytes, including historical CRLF reports.
 /rl_exp/out/** -text
 
-# Adopted palm body keeps the exact source bytes bound by its runtime evidence.
-/rl_exp/lizard2_palm_spatial/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
-# Original exporter formatting is part of the audited source hash below.
-/rl_exp/lizard2_palm_spatial/lizard2_palm_spatial.urdf whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
-
 /robots/lizard2/round_feet/assets/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 /robots/lizard2/round_feet/assets/lizard2_round_feet.urdf whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 /robots/lizard2/round_feet/assets/lizard2_round_feet.usda whitespace=blank-at-eol,-blank-at-eof,space-before-tab,cr-at-eol

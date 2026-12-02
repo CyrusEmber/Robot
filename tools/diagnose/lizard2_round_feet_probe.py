@@ -18,7 +18,7 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.diagnose.lizard2_round_feet import FEET
+FEET = ('lf_wrist', 'rf_wrist', 'rl_ankle', 'rr_ankle')
 from tools.runrecord.binding import sha256_file
 
 

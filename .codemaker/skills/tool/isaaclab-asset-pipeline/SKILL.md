@@ -67,5 +67,6 @@ USD**。PD 初值随质量量级重估，抄旧机器人数值必炸。
 
 旧 Blender 站姿管线（`build_rig` / `fix_bones` / `generate_urdf`）随旧机体一起退网：脚本与
 `rl_exp/lizard_urdf/` 只在 `archive/pre-refactor` tag 与本机归档 zip（包内 `rl_exp/out/archive/pre-refactor/`，说明见 `archive/rl_exp-out-retired-20261202.md`）里。
-现役圆足的唯一导出入口是 `tests/round_feet_provenance/lizard2_round_feet_export.py`（上游 .blend 与
-`skeleton02/build.json` 逐个 SHA 绑定，缺件直接报错）。要换机体就照它改写，不手算姿态。
+现役圆足的 Blender 导出脚本（`lizard2_round_feet_export.py`，上游 .blend 与
+`skeleton02/build.json` 逐个 SHA 绑定，缺件直接报错）已退网，只在 git 历史（删除前提交）里；
+其上游 .blend 打包前就已不在磁盘。要换机体就照它的思路改写，不手算姿态。
