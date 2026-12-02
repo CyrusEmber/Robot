@@ -16,14 +16,14 @@ description: >
 | 文件 | 职责 | 何时修改 |
 |---|---|---|
 | `robots/<body.py>` | 机体物理定义：`USD_PATH`、`URDF_PATH`、`ROOT_BODY_PRIM`、`BELLY_BODY`、`CHEST_BODY`、`HEAD_BODY`、`HEAD_BODY_PRIM`、`NOMINAL_WEIGHT_N`、`LEG_ACTION_JOINTS`、`SPINE_ACTION_JOINTS`、`ACTION_JOINTS`、`ACTION_SCALE`、`ACTION_CLIP`、`make_robot_cfg()` | 换资产、改关节布局、改默认 PD/摩擦/动作缩放、改部位 link 名 |
-| `rl_exp/<exp>.py` | 实验定义：绑定 `ROBOT = <body_module>`，提供 `make_env_cfg(play=False)`（调用时从 `ROBOT` 绑定场景/动作/传感器/奖励/终止）与 `make_runner_cfg()` | 改奖励权重、观测、命令范围、终止策略、随机化、PPO 超参 |
+| `experiments/<exp>.py` | 实验定义：绑定 `ROBOT = <body_module>`，提供 `make_env_cfg(play=False)`（调用时从 `ROBOT` 绑定场景/动作/传感器/奖励/终止）与 `make_runner_cfg()` | 改奖励权重、观测、命令范围、终止策略、随机化、PPO 超参 |
 
 可复用的奖励与终止项放 `locomotion/rewards.py` 与 `locomotion/terminations.py`。
 
 ## 日常操作
 
 1. **试新奖励/超参**：直接复制 `experiments/lizard2/flat_v7.py` 改参数，运行：
-   `.\train.cmd --exp rl_exp/<your_exp>.py --viz none`
+   `.\train.cmd --exp experiments/<your_exp>.py --viz none`
    - 只训练，不串接评测；训完手动跑 `eval.cmd`。
    - 无需注册任务、无需清理工作区、无需手写版本文档。
    - Run 自动在仓根 `runs/`（首次训练自动创建）下记录 `resolved_cfg.yaml`、`provenance.json`、`git.diff`、`interface_signature.json`、权重和 TensorBoard。
