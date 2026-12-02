@@ -334,8 +334,7 @@ def _test_single_combination(
 
         # Read joint efforts and compute saturation
         efforts = robot.data.applied_torque[0].cpu().numpy()
-        # future: read effort_limit from recipe instead of hardcoding
-        effort_limits = np.full_like(efforts, 180.0)  # lizard2 v7 default
+        effort_limits = robot.data.joint_effort_limits[0].cpu().numpy()
         saturation = np.abs(efforts / effort_limits).max()
         saturation_history.append(saturation)
 

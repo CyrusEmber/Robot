@@ -45,10 +45,6 @@ parser.add_argument('--leg_drive_matrix', metavar='START:STOP',
                          'instead of the 8 swing sines')
 parser.add_argument('--two_foot_hold_s', type=float, default=.3,
                     help='with --drive_probe two_foot: recorded hold after the 0.6 s settle [s]')
-parser.add_argument('--two_foot_candidate', choices=('swing', 'abduct'), default='swing',
-                    help='with --drive_probe two_foot: joint group carrying the second env pair candidate')
-parser.add_argument('--two_foot_abduct_scale', type=float, default=2.,
-                    help='with --two_foot_candidate abduct: support-agnostic abduct Kp multiplier')
 parser.add_argument('--pose_samples', action='store_true', help='save env 0 poses and USD world axes every 0.5 s')
 parser.add_argument('--swing-clip', type=float, default=None,
                     help='probe-only: replace every *_swing_joint action clip with (-v, v); URDF limit still applies')
@@ -69,11 +65,6 @@ if args.leg_drive_matrix and not args.leg_drive_calibration:
     parser.error('--leg_drive_matrix requires --leg_drive_calibration')
 if args.two_foot_hold_s != .3 and args.drive_probe != 'two_foot':
     parser.error('--two_foot_hold_s requires --drive_probe two_foot')
-if args.two_foot_candidate != 'swing' and args.drive_probe != 'two_foot':
-    parser.error('--two_foot_candidate requires --drive_probe two_foot')
-if args.two_foot_abduct_scale <= 1. and (args.two_foot_candidate == 'abduct'
-                                         or args.two_foot_abduct_scale != 2.):
-    parser.error('--two_foot_abduct_scale must exceed 1 and only applies to --two_foot_candidate abduct')
 if ((args.leg_drive_preflight and args.leg_drive_calibration)
         or (args.leg_drive_preflight or args.leg_drive_calibration)
         and (args.drive_probe or args.policy_drive_case or args.landing_samples
@@ -791,46 +782,33 @@ def drive_probe(live, out, mode, checkpoint):
 def two_foot_probe(live, out, checkpoint):
     """Measure diagonal two-foot support with the opposite pair folded: estimated torque and attitude.
 
-    Four envs run in lockstep: both diagonal support pairs, each at v7 gains and at the doubled swing
-    candidate. Support legs start from the offline trim that puts the centre of mass on the support
-    line, and the trim scale is refit against the measured centre of mass because PD sag moves it.
-    Effort is the PD estimate ``Kp*(target-q) - Kd*dq``, since ``applied_torque`` is structurally zero
-    for implicit drives. Stops are safety only; tilt, drift and belly contact are recorded, not judged.
+    Two envs run in lockstep, one per diagonal support pair (lf+rr, rf+rl). Gains are taken directly
+    from the robot configuration; no candidate override is applied. Support legs start from the offline
+    trim that puts the centre of mass on the support line, and the trim scale is refit against the
+    measured centre of mass because PD sag moves it. Effort is the PD estimate
+    ``Kp*(target-q) - Kd*dq``, since ``applied_torque`` is structurally zero for implicit drives.
+    Stops are safety only; tilt, drift and belly contact are recorded, not judged.
     """
     import numpy as np
     import torch
-    import warp as wp
     from tools.diagnose.lizard2_leg_drive_baseline import two_foot_trim
     from tools.runrecord.binding import sha256_file
 
-    candidate = ('swing_kp2_kd_sqrt2' if args.two_foot_candidate == 'swing'
-                 else f'abduct_kp{args.two_foot_abduct_scale:g}_kd_sqrt{args.two_foot_abduct_scale:g}')
     settings = {'settle_s': .6, 'hold_s': args.two_foot_hold_s, 'trim_scales': (1., 1.4), 'trim_bounds': (.4, 2.5),
                 'belly_stop_n': 5., 'contact_loss_n': 1., 'wall_limit_s': 1800.,
-                'groups': ('lf+rr', 'rf+rl'), 'gains': ('v7', candidate),
-                'candidate_group': args.two_foot_candidate,
-                'abduct_scale': args.two_foot_abduct_scale,
+                'groups': ('lf+rr', 'rf+rl'),
                 'scope': 'two-point stance with the opposite pair folded, centre of mass trimmed onto the '
                          'support line; that trim is neutral, not stable, so drift is the measured result. '
                          'Torque is a PD estimate, not a measured actuator output.'}
     robot = live.scene['robot']
     term = live.action_manager.get_term('joint_pos_legs')
     names, ids = list(term._joint_names), list(term._joint_ids)
-    env_groups = settings['groups'] * len(settings['gains'])
+    env_groups = settings['groups']
     legs = ('lf', 'rf', 'rl', 'rr')
-    assert len(names) == 16 and not robot.is_fixed_base and live.scene.num_envs == 4 == len(env_groups)
+    assert len(names) == 16 and not robot.is_fixed_base and live.scene.num_envs == 2 == len(env_groups)
     trims = {group: two_foot_trim(group) for group in settings['groups']}
     assert all(set(info['trims_rad']) <= set(names) for info in trims.values())
     kp, kd = robot.data.joint_stiffness.torch.clone(), robot.data.joint_damping.torch.clone()
-    columns = [ids[i] for i, name in enumerate(names) if name.endswith(f'_{args.two_foot_candidate}_joint')]
-    assert len(columns) == 4
-    scale = 2. if args.two_foot_candidate == 'swing' else args.two_foot_abduct_scale
-    kp[2:, columns] *= scale
-    kd[2:, columns] *= math.sqrt(scale)
-    robot.write_joint_stiffness_to_sim_index(stiffness=kp)
-    robot.write_joint_damping_to_sim_index(damping=kd)
-    assert torch.allclose(wp.to_torch(robot.root_view.get_dof_stiffnesses()).to(kp.device), kp)
-    assert torch.allclose(wp.to_torch(robot.root_view.get_dof_dampings()).to(kd.device), kd)
     if args.swing_clip is not None:
         for local, name in enumerate(names):
             if name.endswith('_swing_joint'):
@@ -851,7 +829,7 @@ def two_foot_probe(live, out, checkpoint):
     started = time.monotonic()
 
     def stance_target(scales):
-        target = torch.zeros((4, 16), device=live.device)
+        target = torch.zeros((len(env_groups), 16), device=live.device)
         for env, group in enumerate(env_groups):
             for index, name in enumerate(names):
                 value = float(trims[group]['base_q_rad'].get(name, 0.))
@@ -861,7 +839,7 @@ def two_foot_probe(live, out, checkpoint):
         return target
 
     def raw_of(target):
-        raw = torch.zeros((4, live.action_manager.total_action_dim), device=live.device)
+        raw = torch.zeros((len(env_groups), live.action_manager.total_action_dim), device=live.device)
         raw[:, :16] = (target - term._offset[:, :16]) / term._scale[:, :16]
         applied = raw[:, :16] * term._scale + term._offset
         clipped = torch.maximum(torch.minimum(applied, term._clip[:, :, 1]), term._clip[:, :, 0])
@@ -875,8 +853,8 @@ def two_foot_probe(live, out, checkpoint):
     def centre_offset():
         com = (body_mass[:, :, None] * robot.data.body_com_pos_w.torch).sum(dim=1) \
             / body_mass.sum(dim=1, keepdim=True)
-        first = torch.stack([robot.data.body_com_pos_w.torch[e, support_pair[e][0], :2] for e in range(4)])
-        second = torch.stack([robot.data.body_com_pos_w.torch[e, support_pair[e][1], :2] for e in range(4)])
+        first = torch.stack([robot.data.body_com_pos_w.torch[e, support_pair[e][0], :2] for e in range(len(env_groups))])
+        second = torch.stack([robot.data.body_com_pos_w.torch[e, support_pair[e][1], :2] for e in range(len(env_groups))])
         line = second - first
         normal = torch.stack((line[:, 1], -line[:, 0]), dim=-1)
         normal = normal / normal.norm(dim=-1, keepdim=True)
@@ -942,7 +920,7 @@ def two_foot_probe(live, out, checkpoint):
             samples['belly'].append(body.cpu().numpy().copy())
         return stop
 
-    bias = torch.zeros((4, 16), device=live.device)
+    bias = torch.zeros((len(env_groups), 16), device=live.device)
     droops = []
 
     def run_stance(scales, seconds, samples=None, compensate=False):
@@ -985,10 +963,10 @@ def two_foot_probe(live, out, checkpoint):
           'sensitivity', [round(float(s), 4) for s in sensitivity],
           'bias_max', round(float(bias.abs().max()), 4),
           'droop_runs', [[round(float(d[0, i]), 4) for i in support_local] for d in droops],
-          'bias_swing', [[round(float(bias[e, i]), 4) for i in support_local] for e in range(4)],
+          'bias_swing', [[round(float(bias[e, i]), 4) for i in support_local] for e in range(len(env_groups))],
           'scale_x_trim_swing', [round(float(scales[e] * trims[env_groups[e]]['trims_rad'][names[i]]), 4)
-                                 for e in range(4) for i in support_local
-                                 if names[i][:2] in env_groups[e].split('+')][:4],
+                                 for e in range(len(env_groups)) for i in support_local
+                                 if names[i][:2] in env_groups[e].split('+')],
           'swing_clip', args.swing_clip, flush=True)
     samples = {key: [] for key in ('q', 'dq', 'target', 'estimated_effort', 'root_pos', 'root_quat',
                                    'tilt_cos', 'feet_normal', 'belly')}
@@ -1006,7 +984,7 @@ def two_foot_probe(live, out, checkpoint):
     steps = len(arrays['q'])
     assert steps > seat
     tilt = np.degrees(np.arccos(np.clip(arrays['tilt_cos'], -1., 1.)))
-    for env, group in enumerate(settings['groups'] * len(settings['gains'])):
+    for env, group in enumerate(settings['groups']):
         support_legs = set(group.split('+'))
         support_feet = [legs.index(leg) for leg in support_legs]
         fallen_steps = np.nonzero(arrays['belly'][:, env] > settings['belly_stop_n'])[0]
@@ -1029,7 +1007,7 @@ def two_foot_probe(live, out, checkpoint):
                            'p95_estimate_nm': float(np.percentile(tau[:, index], 95)),
                            'percent_effort_peak': 100 * float(tau[:, index].max()) / limit,
                            'saturation_fraction': float(np.mean(tau[:, index] >= limit))})
-        rows.append({'env': env, 'support_group': group, 'gains': settings['gains'][env // 2],
+        rows.append({'env': env, 'support_group': group,
                      'peak_estimate_nm': {side: max(row['peak_estimate_nm'] for row in joints if row['side'] == side)
                                           for side in ('support', 'lifted')},
                      'fall_time_s': None if not len(fallen_steps) else float(fallen_steps[0] * live.physics_dt),
@@ -1042,8 +1020,8 @@ def two_foot_probe(live, out, checkpoint):
                      'support_contact_loss_s': None if lost is None else float(lost * live.physics_dt),
                      'support_pair_loaded_fraction': None if pair_loaded is None else float(pair_loaded.mean()),
                      'belly_peak_n': float(arrays['belly'][:end, env].max()),
-                     'feet_normal_mean_n': [float(arrays['feet_normal'][:end, env, i].mean()) for i in range(4)],
-                     'feet_normal_max_n': [float(arrays['feet_normal'][:end, env, i].max()) for i in range(4)],
+                     'feet_normal_mean_n': [float(arrays['feet_normal'][:end, env, i].mean()) for i in range(len(legs))],
+                     'feet_normal_max_n': [float(arrays['feet_normal'][:end, env, i].max()) for i in range(len(legs))],
                      'joints': joints})
     report = {'metadata': {'settings': settings, 'mode': 'two_foot', 'joint_names': names,
                            'stiffness': kp.cpu().tolist(), 'damping': kd.cpu().tolist(),
@@ -1139,7 +1117,7 @@ try:
                     group.damping[name] *= 0.5
     if args.drive_probe or args.leg_drive_preflight or args.leg_drive_calibration:
         cfg.scene.num_envs = 2 if args.leg_drive_preflight or args.leg_drive_calibration else (
-            4 if args.drive_probe == 'two_foot' else 5)
+            2 if args.drive_probe == 'two_foot' else 5)
         cfg.scene.robot.spawn.articulation_props.fix_root_link = bool(
             args.leg_drive_preflight or args.leg_drive_calibration or args.drive_probe == 'suspended')
         if args.leg_drive_preflight or args.leg_drive_calibration or args.drive_probe == 'suspended':

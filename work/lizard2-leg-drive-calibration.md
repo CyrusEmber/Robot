@@ -4,9 +4,9 @@ title: lizard2 四腿关节驱动重新标定
 scope: rl_exp/tools/diagnose, rl_exp/robots, ablation_harness/protocols
 status: in_progress
 landing: tools/diagnose/lizard2_leg_drive_baseline.py, tools/diagnose/lizard2_leg_drive_protocol.py, tools/diagnose/lizard2_support_combinations.py (草稿未运行), acceptance/records
-next: 对角两足工况已成立（短窗 0.9 s、trim 补偿、单次，两足法向合力 591 N 不等于整机重 706 N）；支撑组合验证方案草案已记录（步骤 3），工具骨架未接线。待用户定腿部标定判据（窗口/重复/阈值），确认后执行腿部标定；按实际结果决定是否补齐支撑验证工具。
+next: 参数已更新并两足验证通过（2026-12-01）：swing Kp/Kd=244/22、abduct Kp/Kd=350/43.77、全腿 effort_limit_sim=220 N·m，两足工况无倒地无饱和无腹部接触，详见 acceptance/records/2026-12-01-lizard2-leg-drive-new-params-twofoot.md。待做：以新参数更新训练配方并重训；twist/elbow/knee 悬空矩阵未重跑（标未判）；两足稳定性（开环滚转发散）交策略事项。
 close_when: 新上下文按正文“关闭条件”核验落点与证据；有缺口不关闭。
-evidence: acceptance/records/2026-11-04-lizard2-leg-drive-baseline.md, acceptance/records/2026-11-03-lizard2-v7-round-feet.md, acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/records/2026-10-30-lizard2-round-feet-plan-review.md, acceptance/records/2026-11-04-lizard2-shank-tilt-reach.md, acceptance/records/2026-10-21-lizard2-left-knee-absolute-pd.md, acceptance/records/2026-10-21-lizard2-symmetric-knee-elbow-pd.md, acceptance/records/2026-10-22-lizard2-standing-joint-force.md
+evidence: acceptance/records/2026-12-01-lizard2-leg-drive-new-params-twofoot.md, acceptance/records/2026-11-04-lizard2-leg-drive-baseline.md, acceptance/records/2026-11-27-lizard2-leg-drive-swing-twofoot.md, acceptance/records/2026-11-03-lizard2-v7-round-feet.md, acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/records/2026-10-30-lizard2-round-feet-plan-review.md, acceptance/records/2026-11-04-lizard2-shank-tilt-reach.md, acceptance/records/2026-10-21-lizard2-left-knee-absolute-pd.md, acceptance/records/2026-10-21-lizard2-symmetric-knee-elbow-pd.md, acceptance/records/2026-10-22-lizard2-standing-joint-force.md
 ---
 
 ## 当前范围
@@ -16,13 +16,20 @@ evidence: acceptance/records/2026-11-04-lizard2-leg-drive-baseline.md, acceptanc
 - **物理锚点**：用户已确认没有实物电机参数或扭矩/速度及持续能力预算；本项只做仿真内相对标定，不声称物理能力或硬件可行性，后续有物理参数须重核方案。
 - **旧证据边界**：旧掌足左膝标定只覆盖固定根、重力下悬空且无额外载荷工况；对称膝肘候选未物理复测新增三轴；旧自由根承地静站观察只属于其原姿态与结果。旧机体与圆足的质量、惯量和足端几何不同：只按原条件复用方法与测量口径，不把旧数值、精度或承重结论迁移为当前圆足实测，也不从冻结策略即时响应推断新配方重训效果。
 - **参数分工**：本项负责逐轴 Kp/Kd 及其配比；动作 scale、力矩/速度上限与 clip 单独核其影响和来源，调整须有证据并经用户确认，不将各项混称“驱动力”。用户方向“小腿驱动力不应高于大腿”来源见 `rl_exp/out/archive/pre-refactor/work/lizard2-thigh-drive-shank-landing.md`，不是已验证的量化判据。
-- **当前进度**：最小 swing 对照、推进采样、接触力矩近似与候选及其限制见 `acceptance/records/2026-11-04-lizard2-leg-drive-baseline.md`。2026-11-17 新增离线复核入口（`--swing_review`），结论是候选 B 在悬空口径被子 2 Hz 候选支配、权限与阻尼准则互斥待决；同日按用户方向把主测工况改为对角双足支撑 + 抬腿，swing trim 加稳态下沉补偿后首次成立（折叠腿足力 0 N、零下沉、支撑峰值 158–165 N·m、倾角 2.3–3.3°），但每条件仅 1 次、窗口 0.9 s，不构成对比结论；两足法向力之和 591 N 不等于整机重 706 N（差异 115 N 未解释），0.13 s 出现首次瞬时脱落，两足同载占窗口 89–91%。摩擦锚点和实际驱动力矩未核；不能以该候选称受载标定通过。2026-11-27 新增支撑组合验证方案草案（步骤 3）及工具骨架（`tools/diagnose/lizard2_support_combinations.py`），未接线、未运行；结构预留通用化接口。未改正式配方、未确定最终参数、未启动训练。
+- **当前进度**：
+  - 最小 swing 对照、推进采样、接触力矩近似与候选及其限制见 `acceptance/records/2026-11-04-lizard2-leg-drive-baseline.md`。
+  - **2026-11-17**：新增离线复核入口（`--swing_review`），结论是候选 B 在悬空口径被子 2 Hz 候选支配、权限与阻尼准则互斥待决；同日按用户方向把主测工况改为对角双足支撑 + 抬腿，swing trim 加稳态下沉补偿后首次成立（折叠腿足力 0 N、零下沉、支撑峰值 158–165 N·m、倾角 2.3–3.3°），但每条件仅 1 次、窗口 0.9 s，不构成对比结论；两足法向力之和 591 N 不等于整机重 706 N（差异 115 N 未解释），0.13 s 出现首次瞬时脱落，两足同载占窗口 89–91%。摩擦锚点和实际驱动力矩未核；不能以该候选称受载标定通过。
+  - **2026-11-27**：完成悬空 104 例矩阵（`--leg_drive_matrix 0:104`，增益 A，重力开，4 片 s0–s3 合并为 `rl_exp/out/lizard2_leg_drive_20261127_01/suspended_matrix.json`）：swing 候选 B 在 0.5 Hz 工况 RMS 误差较 A 低 22.5–24.2%、1 Hz 低 10.6–11.2%；非 swing 轴 A==B；无停止线触发；拟合残差约 0（线性），仅 A swing 1 Hz 一例 rms 0.0797 略超草案阈值 0.075，其余均通过；实际力矩通道结构性为零（估算 = Kp×误差 − Kd×速度），饱和与余量未核实测值。
+  - 同日运行对角两足工况（1.5 s 窗口，`rl_exp/out/lizard2_leg_drive_20261127_01/twofoot_r2/`，候选 swing_kp2_kd_sqrt2 对比 v7）：4 个环境均在 1.735–1.77 s 倒地（腹部接触），v7 支撑腿 abduct 峰值估算 162–169 N·m（90–94% 上限），swing 候选 lf+rr 组 abduct 峰值 158 N·m（88%），倒地时刻与 v7 相近（≤30 ms 差异），swing 增益翻倍不改善两足倒地；fall 机制为开环中性稳定滚转发散（约 1.03/s），CoM 偏离支撑线后 PD 目标无位姿/力反馈，abduct 轴接近上限但无回复力矩。另运行 abduct×2 候选（`twofoot_ab2e/`，`--swing-clip 0.8` 解锁后成功启动）：lf+rr 组倒地 1.595 s、rf+rl 组 1.645 s，均早于 v7；abduct 峰值估算 304–306 N·m（169% 上限），lf_shoulder_abduct 116%/rr_hip_abduct 169%，饱和比例 6.9–36.6%；abduct×2 加速倒地，不改善稳定性，原因是力矩上限（180 N·m）绑定，增大 Kp 只增加饱和占比。两足探针确定性：PhysX 确定性仿真导致重复运行 bit-for-bit 相同，repeat 设置对该探针无意义。未解缺口：trim 补偿二次累积（bias 伪影 ~−0.37 rad）导致 trim fit 受漂移污染，单次补偿+短窗口复核未执行；力矢量与 CoM 加速度未记录，115 N 力差无法解释；比较初始 CoM 偏移不同（0.0059 vs 0.0023 m），abduct×2 对照不干净。
+  - **2026-11-30**：补充悬空矩阵 twist/elbow/knee 结论：104 例矩阵已覆盖全部 16 腿轴，但候选 B 仅对 swing 轴 Kp×2/Kd×√2，twist/elbow/knee 在 A 与 B 间差值 <0.1%，A==B；v7 是这三类轴当前唯一悬空数据点，本轮未设计这些轴的替代候选。若需改善须另定候选并重跑矩阵。两足稳定性缺口正式标注：fall 机制为开环中性稳定（无位姿/力反馈），纯 PD 增益调整（swing 或 abduct）均无法解决，超出本项范围；缺口交策略/奖励事项。详见 `acceptance/records/2026-11-27-lizard2-leg-drive-swing-twofoot.md`。
+  - **2026-12-01**：参数更新并两足验证通过：swing Kp/Kd=244/22（依据两足受载静差与 Kd×v≤cap 推导）、abduct Kp/Kd=350/43.77（ζ=1 重算）、全腿 effort_limit_sim 统一 220 N·m；`two_foot_probe` 重构为 2 env 直读配方值（删倍率候选结构）；两足 0.9 s 窗口无倒地、无饱和、无腹部接触，abduct 峰值降至 55–69%、swing 峰值 27–35 N·m；twist/elbow/knee 保持 v7 值，悬空矩阵未按新 Kp 重跑，标未判。离线测试 18 passed。详见 `acceptance/records/2026-12-01-lizard2-leg-drive-new-params-twofoot.md`。
 
 ## 责任边界
 
 - 本项承接 `rl_exp/out/archive/pre-refactor/work/lizard2-thigh-drive-shank-landing.md` 的驱动配比与标定动作；落地目标、奖励和步态结果仍归该项及 `rl_exp/out/archive/pre-refactor/work/lizard2-learned-gait.md`。
 - 历史默认驱动及几何交付归 `rl_exp/out/archive/pre-refactor/work/lizard2-restored-limits-pd-validation.md` 与 `rl_exp/out/archive/pre-refactor/work/lizard2-body-drive-candidate.md`；复用其方法与既有测量，不取代其未完动作。接触口径与测量缺口交 `rl_exp/out/archive/pre-refactor/work/lizard2-contact-protocol.md`。
 - `work/lizard2-round-feet.md` 持有接触、受载与未覆盖 reset 组合缺口；`rl_exp/out/archive/pre-refactor/work/lizard2-two-foot-body-lift.md` 负责导向辅助承重及运行态标定。负载工况优先取这两项已审且适用于当前身份的夹具与证据，缺口回交，不在本项另起夹具；受载夹具及其反力通道尚未审核，不能当承重证据。复用前核对适用工况、资源预算与停止线，与责任事项协调，不单方面覆盖其约束。
+- 正文里的 `rl_exp/out/...` 路径（含 `archive/pre-refactor/work/...` 与 `lizard2_leg_drive_20261127_01/`）已于 2026-12-02 随 `rl_exp/out/` 压缩归档到本机 `archive/*.zip`（不入库），zip 内路径不变，解压到仓根即复原，各目录说明见 `archive/rl_exp-out-retired-20261202.md`。
 
 ## 设计准则（生成候选的口径；括注范围为建议初值，经用户确认后才进判据表）
 
