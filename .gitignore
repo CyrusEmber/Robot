@@ -23,6 +23,11 @@ _tmp_*
 # one-off belongs here: use %TEMP% and delete it afterwards.
 rl_exp/out/
 
+# Local archive zips of the retired rl_exp/out tree; the tracked archive/*.md describes them.
+/archive/*.zip
+# Training Runs (locomotion/train.py default root); eval output lands beside each checkpoint.
+/runs/
+
 # video-matrix clips (evaluation/video_matrix.py): mp4 + matrix.json, same treatment as
 # the diagnostic dumps above -- regenerable in one command from a checkpoint plus a gear list,
 # and the durable evidence is the numbers written into the record, never the clip itself
