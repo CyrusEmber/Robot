@@ -3,7 +3,7 @@ id: lizard2-round-feet
 title: lizard2 固定圆头足替换脚板
 scope: blender/scripts, tools/diagnose, robots, acceptance/records
 status: in_progress
-landing: blender/scripts/lizard2_round_feet_candidate.py, blender/scripts/lizard2_round_feet_export.py, tools/diagnose/lizard2_round_feet_usd.py, tools/diagnose/lizard2_round_feet_probe.py, tests/test_lizard2_round_feet.py, acceptance/records
+landing: tests/round_feet_provenance/lizard2_round_feet_candidate.py, tests/round_feet_provenance/lizard2_round_feet_export.py, tools/diagnose/lizard2_round_feet_usd.py, tools/diagnose/lizard2_round_feet_probe.py, tests/test_lizard2_round_feet.py, acceptance/records
 next: 执行者按 v7 接口实测范围交训练项；接触、受载及未覆盖 reset 组合仍留原事项，不自动训练。
 close_when: 新上下文按正文“关闭条件”核验落点与证据；有缺口不关闭。
 evidence: acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/records/2026-11-03-lizard2-v7-round-feet.md, acceptance/records/2026-10-30-lizard2-round-feet-plan-review.md, acceptance/records/2026-10-30-lizard2-foot-plan-closure-review.md
@@ -19,8 +19,8 @@ evidence: acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/reco
 
 | 文件或目录 | 方案中的用途 | 后续未完动作 |
 |---|---|---|
-| `rl_exp/blender/scripts/lizard2_round_feet_candidate.py` | 从双轴 Blender 候选移除足端活动骨骼并替换球体；含保存重开及绑定检查 | 不以 Blender 结构通过替代物理验收 |
-| `rl_exp/blender/scripts/lizard2_round_feet_export.py` | 将新骨架与已核上游网格/轴对应后导出固定球足 URDF | 非正式采用；后续结构变化需重新绑定导出 |
+| `tests/round_feet_provenance/lizard2_round_feet_candidate.py` | 从双轴 Blender 候选移除足端活动骨骼并替换球体；含保存重开及绑定检查 | 不以 Blender 结构通过替代物理验收 |
+| `tests/round_feet_provenance/lizard2_round_feet_export.py` | 将新骨架与已核上游网格/轴对应后导出固定球足 URDF | 非正式采用；后续结构变化需重新绑定导出 |
 | `rl_exp/tools/diagnose/lizard2_round_feet_usd.py` | USD 属性、转换依赖及破坏检查；显式生成主轴修正副本 | 默认只读；原失败副本保留，实际运行须核正确的输出身份 |
 | `rl_exp/out/lizard2_round_feet/export03/` | 隔离 URDF、USD 与审计/修正记录 | 当前有效文件由 evidence 指定；后续接线不误用未修正或失败副本 |
 | `rl_exp/out/lizard2_round_feet/skeleton02/` | 当前隔离骨架、构建报告与预览 | 按 evidence 核输入输出身份；不与旧 URDF/USD 候选混认 |
@@ -29,7 +29,7 @@ evidence: acceptance/records/2026-11-03-lizard2-v7-interface.md, acceptance/reco
 | `rl_exp/tools/verify/test_lizard2_round_feet.py` | 固定足替换及其余腿链保持的结构检查 | 随实际变更维护，只证明结构契约 |
 | `rl_exp/out/lizard2_round_feet/candidate01/` | 现有 URDF/USD、网格、身份清单、转换配置、预览、运行报告与日志 | 保留失败现场；复用前核绑定，不覆盖、不混入正式资产 |
 
-候选目录为本机工件；具体文件清单、复读入口和已测/未测状态见验收记录。正式版本接入另行完成，不能因纳入方案就使用旧策略接口。
+候选目录为本机工件；具体文件清单、复读入口和已测/未测状态见验收记录。正式版本接入另行完成，不能因纳入方案就使用旧策略接口。上表 `rl_exp/out/...` 目录已于 2026-12-02 压缩归档到本机 `archive/*.zip`（不入库），zip 内路径不变，解压到仓根即复原，各目录说明见 `archive/rl_exp-out-retired-20261202.md`。
 
 ## 下一步
 

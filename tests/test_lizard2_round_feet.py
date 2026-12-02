@@ -27,7 +27,7 @@ class RoundFeetTest(unittest.TestCase):
         # The export checks the builder's bytes against skeleton02/build.json; a builder edit
         # without a rebuilt skeleton or a MOVED_BUILDER_SHA entry only fails inside Blender.
         from tools.runrecord.binding import sha256_file
-        scripts = Path(__file__).resolve().parents[1] / 'blender/scripts'
+        scripts = Path(__file__).resolve().parent / 'round_feet_provenance'
         tree = ast.parse((scripts / 'lizard2_round_feet_export.py').read_text(encoding='utf-8'))
         moved = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
                      and getattr(node.targets[0], 'id', None) == 'MOVED_BUILDER_SHA')
