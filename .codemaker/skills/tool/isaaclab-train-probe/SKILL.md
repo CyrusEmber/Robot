@@ -4,7 +4,7 @@ description: >
   训练中巡检：读取 Run 目录的 TensorBoard tfevents 输出进度、reward、终止与告警快照，不起仿真、秒级。
 ---
 
-# 训练中巡检（tfevents 快照）
+# 训练中巡检（tfevents 快照）— 管线第 3 步（训练中）
 
 ## 核心规则
 
@@ -14,7 +14,7 @@ description: >
 
 ## 使用方法
 
-- 现役新训练的 Run 默认位于 `rl_exp/out/train/<timestamp>_<id>/`（首次训练自动创建；历史旧权重位于 Isaac Lab 根下 `logs/rsl_rl/`）。
+- 现役新训练的 Run 默认位于仓根 `runs/<timestamp>_<id>/`（首次训练自动创建；历史旧权重位于 Isaac Lab 根下 `logs/rsl_rl/`）。
 - 运行探针：
   ```
   <python> tools/trainlog/probe_run.py --run <run_dir> [--window 100] [--tags Loss,Policy]

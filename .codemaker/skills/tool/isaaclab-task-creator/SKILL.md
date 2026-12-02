@@ -7,7 +7,7 @@ description: >
   URDF→USD 资产处理用 isaaclab-asset-pipeline；评测用 isaaclab-eval-harness。
 ---
 
-# 独立实验与机体定义
+# 独立实验与机体定义 — 管线第 2 步：定义实验
 
 现役工作流已退网旧版 Gym 注册、YAML 参数版本与配方锁。完整入口见仓库 [README](../../../../README.md)。
 
@@ -26,7 +26,7 @@ description: >
    `.\train.cmd --exp rl_exp/<your_exp>.py --viz none`
    - 只训练，不串接评测；训完手动跑 `eval.cmd`。
    - 无需注册任务、无需清理工作区、无需手写版本文档。
-   - Run 自动在 `rl_exp/out/train/`（首次训练自动创建）下记录 `resolved_cfg.yaml`、`provenance.json`、`git.diff`、`interface_signature.json`、权重和 TensorBoard。
+   - Run 自动在仓根 `runs/`（首次训练自动创建）下记录 `resolved_cfg.yaml`、`provenance.json`、`git.diff`、`interface_signature.json`、权重和 TensorBoard。
 2. **改机体**：只改 `robots/<body.py>`，实验里保持 `ROBOT = <body_module>` 并在 `make_env_cfg()` 调用期读取 `ROBOT` 属性，不在模块导入期静态绑定。
 3. **评测与防漂移**：运行 `.\eval.cmd --ckpt <Run/model_N.pt> --protocol locomotion_eval_v3`。
    - 造环境前会用训练口径比对 `resolved_cfg.yaml` 中的 `scene.robot`、`actions`、`observations`、`sim.dt`、`decimation` 与 `runner.clip_actions`；不一致默认拒绝，仅显式传 `--allow-drift` 才放行（`--exp` 不豁免漂移）。

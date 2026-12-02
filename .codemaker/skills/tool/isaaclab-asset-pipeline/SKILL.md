@@ -9,7 +9,7 @@ description: >
   只作存档指针。任务创建/课程/DR 用 isaaclab-task-creator，评测用 isaaclab-eval-harness。
 ---
 
-# IsaacLab Asset Pipeline（资产管线）
+# IsaacLab Asset Pipeline（资产管线）— 管线第 1 步：定义机体
 
 资产链路为 Blender 站姿 → URDF → USD → 实验机体绑定。当前项目的机体、候选转换和验证入口见仓根 `README.md`。
 
@@ -66,6 +66,6 @@ USD**。PD 初值随质量量级重估，抄旧机器人数值必炸。
 ## 改站姿
 
 旧 Blender 站姿管线（`build_rig` / `fix_bones` / `generate_urdf`）随旧机体一起退网：脚本与
-`rl_exp/lizard_urdf/` 只在 `archive/pre-refactor` tag 与 `rl_exp/out/archive/pre-refactor/` 里。
-现役圆足的唯一导出入口是 `blender/scripts/lizard2_round_feet_export.py`（上游 .blend 与
+`rl_exp/lizard_urdf/` 只在 `archive/pre-refactor` tag 与本机归档 zip（包内 `rl_exp/out/archive/pre-refactor/`，说明见 `archive/rl_exp-out-retired-20261202.md`）里。
+现役圆足的唯一导出入口是 `tests/round_feet_provenance/lizard2_round_feet_export.py`（上游 .blend 与
 `skeleton02/build.json` 逐个 SHA 绑定，缺件直接报错）。要换机体就照它改写，不手算姿态。

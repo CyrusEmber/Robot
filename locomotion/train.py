@@ -20,7 +20,7 @@ from isaaclab.app import AppLauncher
 from locomotion.env import load_experiment, make_env, make_runner_cfg, wrap_env
 from locomotion.run import interface_signature, write_json, write_provenance
 
-_DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "rl_exp" / "out" / "train"
+_DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "runs"
 
 
 def _positive_int(value: str) -> int:
