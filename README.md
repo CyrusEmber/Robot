@@ -16,7 +16,9 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 ## 评测产物
 
 - `metrics/eval.json` 保存实际工况、指标、有效样本和缺测。robust 另有扰动和恢复数据。[评测协议](evaluation/protocols/)定义采样和阈值，协议没有总通过阈值时，报告保留未定义。
-- `video/matrix.json` 索引三档速度 × 三个视角的九段原片，`video/plane_overview.mp4` 是带标签的合成片。录像采用平地 nominal 工况，扰动与恢复在定量评测中测量。
+- 指标默认只跑 flat 列（v5 协议下 30 s 跑得完），`--terrains all` 才是全部地形列。非 flat 列只有出生点附近是该地形，之后走在 30 m 外圈平地上，completion 不能当整段地形成绩。子集行只与同子集行比。
+- `video/matrix.json` 索引三档速度 × 三个视角的九段原片，合成片为带标签的 overview。视频默认 plane（无限平地 nominal 工况），显式给 `--terrains` 才走套件列。扰动与恢复在定量评测中测量。
+- 头触地终止对所有地形网格生效（包括倒台阶上坡时头撞台阶竖面）。
 - `metrics/` 和 `video/` 各有 `execution.json` 及日志，记录命令、时间和退出状态。看完指标和录像再决定下一步。
 
 对照使用相同的权重、协议、seed、框架和采样口径。
