@@ -53,6 +53,8 @@ parser.add_argument("--protocol", default="locomotion_eval_v3")
 parser.add_argument("--mode", choices=("nominal", "robust"), default="robust")
 parser.add_argument("--seed", type=int, default=123)
 parser.add_argument("--envs_per_terrain", type=int, help="Environments per terrain. Defaults to the protocol value.")
+parser.add_argument("--terrains", help="Comma-separated suite columns, or 'all'. Defaults to the protocol's "
+                                      "suite_layout.default_terrains, else all.")
 parser.add_argument("--allow-drift", action="store_true",
                     help="Allow evaluation when training-time inference config differs from the Run.")
 parser.add_argument("--print-suite-fingerprint", action="store_true")
@@ -121,10 +123,6 @@ def _find_isaac_root() -> pathlib.Path | None:
 _LIZARD_ROOT = _git_root(_HARNESS_DIR)
 _ISAAC_ROOT = _find_isaac_root()
 _ISAAC_GIT_ROOT = _git_root(_ISAAC_ROOT)
-_SUITE_REGISTRY = {
-    "lizard_suite_v1": (suites.LIZARD_SUITE_V1_NAMES, suites.lizard_suite_v1),
-    "lizard_suite_v2": (suites.LIZARD_SUITE_V2_NAMES, suites.lizard_suite_v2),
-}
 
 
 def _git_rev(repo: pathlib.Path | None) -> str:
@@ -170,11 +168,13 @@ def _protocol_reference(protocol: dict) -> dict:
     }
 
 
-def _suite_reference(protocol: dict, env_cfg) -> dict:
-    """The frozen terrain suite as swapped into this env cfg, plus its digest.
+def _suite_reference(protocol: dict, env_cfg, terrains: list[str]) -> dict:
+    """The terrain suite as swapped into this env cfg, plus its digest.
 
-    The digest is over the *instantiated* importer cfg, so a suite edit is visible even when
-    the run's env cfg digest is compared against another run's.
+    Reports what was built -- the selected columns and how many of them -- rather than the
+    protocol's full layout, so a subset row can never read as a whole-suite one. The digest is
+    over the *instantiated* importer cfg, so a suite edit is visible even when the run's env cfg
+    digest is compared against another run's.
     """
     from evaluation import cfg_snapshot
 
@@ -182,11 +182,16 @@ def _suite_reference(protocol: dict, env_cfg) -> dict:
     return {
         "name": protocol["suite"],
         "num_rows": layout.get("num_rows"),
-        "num_cols": layout.get("num_cols"),
+        "num_cols": len(terrains),
         "envs_per_terrain": layout.get("envs_per_terrain"),
-        "terrains": list(_SUITE_REGISTRY[protocol["suite"]][0]),
+        "terrains": list(terrains),
         "digest": cfg_snapshot.digest(cfg_snapshot.snapshot(env_cfg.scene.terrain)),
     }
+
+
+def _spawn_headings(protocol: dict) -> int:
+    """Headings per column the protocol declares, 0 when every env spawns at yaw 0."""
+    return int((protocol.get("suite_layout") or {}).get("headings") or 0)
 
 
 def _physx_version() -> str:
@@ -236,14 +241,15 @@ def _geometry_env() -> dict:
     }
 
 
-def _print_suite_fingerprint(protocol: dict, cfg_digest: str, geometry_digest: str) -> None:
+def _print_suite_fingerprint(protocol: dict, cfg_digest: str, geometry_digest: str,
+                             columns: dict[str, dict[str, str]] | None = None) -> None:
     """The block to paste into ``suite_expected``: approving a fingerprint is a deliberate act.
 
     This is the one path that writes nothing. A gate that filled in its own expectation would
     approve whatever the machine happened to produce, which is the opposite of freezing it.
     """
     print(f"[EVAL] paste into protocols/{args_cli.protocol}.yaml under suite_expected:")
-    print(suite_lock.fingerprint_block(protocol, cfg_digest, geometry_digest, _geometry_env()))
+    print(suite_lock.fingerprint_block(protocol, cfg_digest, geometry_digest, _geometry_env(), columns))
 
 
 
@@ -265,17 +271,22 @@ def _perturbation_reference(protocol: dict, push) -> dict | None:
 
     A robust protocol that declares no ``recovery_push`` applied no perturbation; that is
     recorded as 'unknown' rather than left empty, so such a run cannot read as comparable to
-    a pushed one.
+    a pushed one. Under spawn headings each direction is rotated into its env's spawn frame, so
+    every heading meets the same body-relative push; a yaw-0 protocol records no frame because
+    world and body are the same frame there.
     """
     if args_cli.mode != "robust":
         return None
     push_cfg = (protocol.get("robust") or {}).get("recovery_push") or {}
-    return {
+    reference = {
         "t": push_cfg.get("t", record.UNKNOWN),
         "kick_mps": push_cfg.get("kick_mps", record.UNKNOWN),
         "direction_seed": args_cli.seed,
         "num_steps": int(push[0]) if push is not None else record.UNKNOWN,
     }
+    if _spawn_headings(protocol):
+        reference["direction_frame"] = "spawn_body"
+    return reference
 
 
 def _prepare_env(protocol: dict) -> tuple[object, object, str, tuple[BytesIO, dict, dict], dict, dict]:
@@ -295,12 +306,15 @@ def _prepare_env(protocol: dict) -> tuple[object, object, str, tuple[BytesIO, di
     stream, binding = checkpoint_snapshot(args_cli.checkpoint, args_cli.checkpoint_sha256)
     pinned_checkpoint = stream, binding, checkpoint_signature(stream, binding)
 
-    suite_factory = _SUITE_REGISTRY[protocol["suite"]][1]
-    num_cols = int(protocol["suite_layout"]["num_cols"])
+    suite_factory = suites.SUITES[protocol["suite"]][1]
+    selected = getattr(args_cli, "terrains", None)  # resolved by main(); None = every column
+    num_cols = len(selected) if selected is not None else int(protocol["suite_layout"]["num_cols"])
     if args_cli.envs_per_terrain is None:
         args_cli.envs_per_terrain = int(protocol["suite_layout"]["envs_per_terrain"])
 
     env_cfg.scene.terrain = suite_factory()
+    if selected is not None:
+        suites.select_terrains(env_cfg.scene.terrain, selected)
     suites.bind_head_ground_to_terrain(env_cfg)
     env_cfg.scene.num_envs = args_cli.envs_per_terrain * num_cols
     env_cfg.episode_length_s = float(protocol["episode_length_s"])
@@ -310,6 +324,19 @@ def _prepare_env(protocol: dict) -> tuple[object, object, str, tuple[BytesIO, di
     if args_cli.device is not None:
         env_cfg.sim.device = args_cli.device
     apply_eval_mode(env_cfg, args_cli.mode)
+    # Spawn headings, given at the event layer: both the construction-time reset and every in-rollout
+    # auto-reset come through ``reset_base``, so the heading survives the auto-reset that a reset-after
+    # pose write would miss. Swapped after ``configurations`` above, which is where the drift check
+    # runs: events are not inference config, and the yaw grid is the protocol's, not the experiment's.
+    headings = _spawn_headings(protocol)
+    if headings:
+        if headings != args_cli.envs_per_terrain:
+            raise ValueError(f"headings={headings} must equal envs_per_terrain={args_cli.envs_per_terrain}")
+        from locomotion.events import require_yaw_invariant, reset_root_state_heading_grid
+
+        require_yaw_invariant(env_cfg.observations, agent_cfg.obs_groups.get("actor", []))
+        env_cfg.events.reset_base.func = reset_root_state_heading_grid
+        env_cfg.events.reset_base.params["headings"] = headings
     from isaaclab.sensors import RayCasterCfg, patterns
 
     # Evaluation-only ground clearance at the root XY. It stays outside the policy inputs.
@@ -637,18 +664,31 @@ def _null_nonfinite(value):
 
 
 def main():
-    from evaluation.terrain_geometry import evidence, seed_rngs
+    from evaluation.terrain_geometry import evidence
     from evaluation import cfg_snapshot, terrain_split_probe
 
     protocol = _load_protocol(args_cli.protocol)
-    terrain_names = _SUITE_REGISTRY[protocol["suite"]][0]
+    all_names = suites.SUITES[protocol["suite"]][0]
+    try:
+        terrain_names = suites.resolve_terrains(
+            args_cli.terrains, all_names, (protocol.get("suite_layout") or {}).get("default_terrains"))
+    except ValueError as exc:
+        raise SystemExit(f"[EVAL] {exc}")
+    # None keeps the unselected path: the full suite is built exactly as before.
+    args_cli.terrains = None if terrain_names == list(all_names) else terrain_names
 
     source = experiment_source(args_cli.checkpoint, args_cli.experiment_files)
     env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check = _prepare_env(protocol)
     source["config_check"] = config_check
+    geometry_env = _geometry_env()
     # Step one of the suite lock: the cfg is the harness' own declaration, so a mismatch is
-    # definitive and is answered before the simulator starts.
-    cfg_lock = suite_lock.compare(protocol, suite_cfg_digest, record.UNKNOWN, _geometry_env())
+    # definitive and is answered before the simulator starts. A selection is not the suite the
+    # whole-suite digests were frozen on -- it has fewer columns by construction -- so there every
+    # selected column is checked against the fingerprint frozen for it by name instead.
+    column_cfg = suite_lock.column_cfg_digests(env_cfg.scene.terrain)
+    cfg_lock = (suite_lock.compare(protocol, suite_cfg_digest, record.UNKNOWN, geometry_env)
+                if args_cli.terrains is None
+                else suite_lock.compare_columns(protocol, column_cfg, {}, geometry_env))
     refusal = suite_lock.start_refusal(protocol, cfg_lock, stage="cfg")
     if refusal is not None:
         raise SystemExit(f"[EVAL] refused: {refusal}")
@@ -656,8 +696,7 @@ def main():
     # run has to stand on the same terrain, which needs the global streams the terrain functions
     # draw from (the generator seeds only its own local rng). Without this the rough columns are
     # a different terrain in every eval.
-    seed_rngs(suites.SUITE_SEED)
-    terrain_split_probe.install()
+    suites.pin_ground(protocol["suite"])
     gym_env = make_env(env_cfg)
     mbenv = gym_env.unwrapped
     wrapper = wrap_env(gym_env, agent_cfg)
@@ -677,7 +716,7 @@ def main():
             # rather than left empty -- an empty slot in this format means "not recorded"
             "clip_actions": agent_cfg.clip_actions if agent_cfg.clip_actions is not None else "none",
         },
-        "suite": _suite_reference(protocol, env_cfg),
+        "suite": _suite_reference(protocol, env_cfg, terrain_names),
         "judge": loco_judge.judge_reference(),
         "eval_protocol": _protocol_reference(protocol),
         "runtime": _runtime_reference(mbenv),
@@ -692,13 +731,20 @@ def main():
     # protocol calls "rough" is rough for this robot's foot.
     terrain_record = terrain_split_probe.record_for(mbenv.scene.terrain)
     rec["suite"]["geometry_digest"] = terrain_record["geometry_digest"]
+    # A cell's digest covers its centered mesh and its origin relative to that center, so it is
+    # the same for a column wherever in the grid it was generated.
+    column_geometry = {cell["sub_terrain"]: cell["geometry"] for cell in terrain_record["cells"]}
     # Step two of the suite lock: the ground itself, which only exists once the generator handed the
     # meshes over. Refused here rather than after the rollout, so a run on the wrong ground costs a
     # construction and not a measurement.
-    suite_lock_state = suite_lock.compare(protocol, suite_cfg_digest,
-                                         terrain_record["geometry_digest"], _geometry_env())
+    suite_lock_state = (suite_lock.compare(protocol, suite_cfg_digest, terrain_record["geometry_digest"],
+                                           geometry_env)
+                        if args_cli.terrains is None
+                        else suite_lock.compare_columns(protocol, column_cfg, column_geometry, geometry_env))
     if args_cli.print_suite_fingerprint:
-        _print_suite_fingerprint(protocol, suite_cfg_digest, terrain_record["geometry_digest"])
+        columns = {name: {"cfg_digest": column_cfg[name], "geometry_digest": column_geometry[name]}
+                   for name in column_cfg}
+        _print_suite_fingerprint(protocol, suite_cfg_digest, terrain_record["geometry_digest"], columns)
         # Return rather than exit: the module's own shutdown path closes the app, and a SystemExit
         # here would skip it -- the failure mode this harness already paid for once, where Kit's
         # shutdown swallowed the exit and the process hung with nothing to read.
@@ -740,10 +786,19 @@ def main():
     push = None
     if args_cli.mode == "robust" and "recovery_push" in protocol.get("robust", {}):
         push_cfg = protocol["robust"]["recovery_push"]
+        headings = _spawn_headings(protocol)
+        if headings:
+            from locomotion.events import grid_yaw
+
+            # the direction is world-frame by construction; under spawn headings it is rotated into
+            # each env's spawn frame, or eight headings would meet eight different body-relative pushes
+            spawn_yaw = grid_yaw(torch.arange(mbenv.num_envs, device=device), headings)
+        else:
+            spawn_yaw = None
         push = (
             int(round(float(push_cfg["t"]) / step_dt)),
             float(push_cfg["kick_mps"]),
-            recovery_mod.make_kick_directions(mbenv.num_envs, args_cli.seed, device),
+            recovery_mod.make_kick_directions(mbenv.num_envs, args_cli.seed, device, spawn_yaw),
         )
 
     # the rest of the conditions: the timeline handed to the player and the windows the

@@ -139,6 +139,116 @@ _LIZARD_SUITE_V2_GENERATOR.sub_terrains = {
 }
 
 
+#: v3 adds two inverted columns (the origin sits at the bottom of the pit, so every heading is an
+#: uphill) and widens the outer border so a 30 s timeline fits on one column. Tiles and every
+#: v2 column's parameters are unchanged.
+LIZARD_SUITE_V3_NAMES = [
+    "flat",
+    "slope_5deg",
+    "slope_10deg",
+    "inv_slope_10deg",
+    "stairs_10cm",
+    "stairs_20cm",
+    "inv_stairs_10cm",
+    "rough_a",
+    "rough_b",
+    "gap_20cm",
+    "gap_40cm",
+]
+
+_V3_NEW_COLUMNS = {
+    "inv_slope_10deg": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
+        proportion=1.0,
+        slope_range=(math.radians(10.0), math.radians(10.0)),
+        platform_width=2.0,
+    ),
+    "inv_stairs_10cm": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+        proportion=1.0,
+        step_height_range=(0.10, 0.10),
+        step_width=0.7,
+        platform_width=4.0,
+        border_width=1.5,
+        holes=False,
+    ),
+}
+
+_LIZARD_SUITE_V3_GENERATOR = _LIZARD_SUITE_V2_GENERATOR.copy()
+_LIZARD_SUITE_V3_GENERATOR.border_width = 30.0
+_LIZARD_SUITE_V3_GENERATOR.num_cols = len(LIZARD_SUITE_V3_NAMES)
+_LIZARD_SUITE_V3_GENERATOR.sub_terrains = {
+    name: _V3_NEW_COLUMNS[name] if name in _V3_NEW_COLUMNS
+    else _LIZARD_SUITE_V2_GENERATOR.sub_terrains[name].copy()
+    for name in LIZARD_SUITE_V3_NAMES
+}
+
+
+def lizard_suite_v3() -> TerrainImporterCfg:
+    """Fixed terrain suite for the lizard, v3: v2 plus two inverted columns and a 30 m outer border.
+
+    Returns a fresh ``TerrainImporterCfg`` each call; ``replace`` rebuilds it, so the frozen
+    generator is never shared with a caller that narrows or edits it.
+    """
+    return lizard_suite_v2().replace(terrain_generator=_LIZARD_SUITE_V3_GENERATOR.copy())
+
+
+def resolve_terrains(selection: str | list[str] | None, names: list[str],
+                     default: list[str] | None = None) -> list[str]:
+    """Turn a ``--terrains`` value into column names, in suite order.
+
+    Args:
+        selection: comma-separated names, ``"all"``, a list of names, or ``None`` for ``default``.
+        names: every column of the suite, in suite order.
+        default: columns used when ``selection`` is ``None``; ``None`` means all of them.
+
+    Raises:
+        ValueError: empty, duplicated or unknown names.
+    """
+    if selection is None:
+        return list(default if default is not None else names)
+    tokens = ([t.strip() for t in selection.split(",")] if isinstance(selection, str) else list(selection))
+    tokens = [t for t in tokens if t]
+    if tokens == ["all"]:
+        return list(names)
+    if not tokens or len(set(tokens)) != len(tokens) or any(t not in names for t in tokens):
+        raise ValueError(f"--terrains takes 'all' or unique names from {names}, got {selection!r}")
+    return [name for name in names if name in tokens]
+
+
+def select_terrains(importer: TerrainImporterCfg, names: list[str]) -> TerrainImporterCfg:
+    """Narrow ``importer`` to the named columns, kept in suite order (not request order).
+
+    The curriculum generator maps column ``j`` to sub-terrain ``j``, so dropping entries and
+    setting ``num_cols`` is the whole selection. Mutates and returns ``importer``, which every
+    factory builds fresh.
+    """
+    generator = importer.terrain_generator
+    unknown = [name for name in names if name not in generator.sub_terrains]
+    if unknown or not names or len(set(names)) != len(names):
+        raise ValueError(f"terrain selection {names} must be unique names from {list(generator.sub_terrains)}")
+    generator.sub_terrains = {name: cfg for name, cfg in generator.sub_terrains.items() if name in names}
+    generator.num_cols = len(generator.sub_terrains)
+    return importer
+
+
+#: Suites whose columns are each generated from a freshly seeded ``SUITE_SEED``. Only the rough
+#: columns draw from the global streams, so in v1/v2 a column's ground depends on how many columns
+#: ahead of it drew first; replaying the seed per column makes it ``(cfg, seed)`` alone, which is
+#: what lets a subset board stand on the same ground as the full suite.
+COLUMN_SEEDED = frozenset({"lizard_suite_v3"})
+
+
+def pin_ground(suite: str) -> None:
+    """Make the next generation of ``suite`` reproduce the ground its frozen digests were taken on.
+
+    Must be called before the env is built, by every path that generates a suite: metrics and
+    video gears alike, or a gear would not be the ground the metrics stood on.
+    """
+    from evaluation import terrain_geometry, terrain_split_probe
+
+    terrain_geometry.seed_rngs(SUITE_SEED)
+    terrain_split_probe.install(column_seed=SUITE_SEED if suite in COLUMN_SEEDED else None)
+
+
 def bind_head_ground_to_terrain(cfg) -> None:
     """Bind the head-ground termination to the collider of the selected terrain."""
     term = getattr(cfg.terminations, "head_ground_contact", None)
@@ -195,3 +305,11 @@ def lizard_suite_v1() -> TerrainImporterCfg:
         ),
         debug_vis=False,
     )
+
+
+#: Every suite a protocol may name: its columns in order, and its factory.
+SUITES = {
+    "lizard_suite_v1": (LIZARD_SUITE_V1_NAMES, lizard_suite_v1),
+    "lizard_suite_v2": (LIZARD_SUITE_V2_NAMES, lizard_suite_v2),
+    "lizard_suite_v3": (LIZARD_SUITE_V3_NAMES, lizard_suite_v3),
+}

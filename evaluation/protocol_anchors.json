@@ -7,6 +7,10 @@
     "Which protocols this table has to cover is read off protocols/ rather than declared here, because a list only holds what somebody remembered to add: the day after this table landed, 6de88a0 added lizard2_flat_v2.json and nothing said a word. There is no exemption list: the pre-anchor JSON protocols were retired with the legacy line, so every protocol left on disk is anchored."
   ],
   "anchors": {
+    "protocols/locomotion_eval_v5.yaml": {
+      "sha256": "e060536b8931f36878a63977bc0cb600eb36e3cc96ea6cbd7553ab82b255ff54",
+      "reason": "v5 suite_expected filled (2026-12-03). Numeric contract copied from v4; changes are suite (lizard_suite_v3: 11 columns with inv_slope_10deg and inv_stairs_10cm, 30 m border), suite_layout.headings (8 grid yaws), and suite_layout.default_terrains (flat). Geometry frozen to this machine's PhysX 6.0.0.1 / RTX 3060 Ti."
+    },
     "protocols/locomotion_eval_v3.yaml": {
       "sha256": "00f8c067932eacdf680f8104c452e98f1ce61973af042cd0f95db2e9818ec47f",
       "reason": "The protocol the live entry points run: eval.py and evaluate.py both default to v3, README's eval command names v3, and the only tracked result under results/ is a v3 record. Its numbers are what the current baselines were measured under."

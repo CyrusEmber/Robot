@@ -17,11 +17,22 @@ from __future__ import annotations
 import torch
 
 
-def make_kick_directions(num_envs: int, seed: int, device: str) -> torch.Tensor:
-    """Per-env fixed horizontal kick directions (unit vectors, world frame)."""
+def make_kick_directions(num_envs: int, seed: int, device: str, yaw: torch.Tensor | None = None) -> torch.Tensor:
+    """Per-env fixed horizontal kick directions (unit vectors, world frame).
+
+    Args:
+        num_envs: number of environments.
+        seed: eval seed; the same seed draws the same directions.
+        device: torch device of the returned tensor.
+        yaw: spawn yaw [rad] per env. Given, each direction is rotated into that env's spawn
+            frame, so every heading meets the same body-relative push as a yaw-0 env would.
+    """
     gen = torch.Generator(device="cpu").manual_seed(seed)
     theta = torch.rand(num_envs, generator=gen) * 2.0 * torch.pi
     dirs = torch.stack([torch.cos(theta), torch.sin(theta)], dim=-1)
+    if yaw is not None:
+        cos, sin = torch.cos(yaw).cpu(), torch.sin(yaw).cpu()
+        dirs = torch.stack([dirs[:, 0] * cos - dirs[:, 1] * sin, dirs[:, 0] * sin + dirs[:, 1] * cos], dim=-1)
     return dirs.to(device)
 
 

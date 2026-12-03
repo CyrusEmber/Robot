@@ -30,7 +30,7 @@ import hashlib
 import sys
 
 from evaluation import terrain_map
-from evaluation.terrain_geometry import foot_relief, geometry_digest
+from evaluation.terrain_geometry import foot_relief, geometry_digest, seed_rngs
 
 #: cfg identity -> record. Keyed by the object the generator was built with, which is the
 #: same object the curriculum can reach at ``env.scene.terrain.cfg.terrain_generator``.
@@ -38,6 +38,9 @@ _RECORDS: dict[int, dict] = {}
 #: cfg identity -> gets that have not been paired with an add yet, as (cfg id, difficulty, digest)
 _PENDING: dict[int, list[tuple[int, float, str]]] = {}
 _INSTALLED = False
+#: Seed replayed on the global streams before every watched cell generates, or None for the
+#: generator's own stream order (see :func:`install`).
+_COLUMN_SEED: int | None = None
 #: The module holding the class under watch. Importing it is *not* free: it pulls
 #: ``isaaclab.terrains.utils`` -> ``from pxr import UsdGeom`` (pip usd-core), which must not
 #: reach ``sys.modules`` before Kit starts (P001/P003) -- see :func:`_patch_when_imported`.
@@ -155,6 +158,8 @@ def _patch() -> None:
 
     def get_terrain_mesh(self, difficulty, cfg):
         if _watched(self.cfg):
+            if _COLUMN_SEED is not None:
+                seed_rngs(_COLUMN_SEED)
             record = _record_for_cfg(self.cfg)
             name = _name_of(self.cfg, cfg)
             if name is None:
@@ -245,7 +250,7 @@ def _patch_when_imported() -> None:
     builtins.__import__ = watching_import
 
 
-def install() -> None:
+def install(column_seed: int | None = None) -> None:
     """Wrap the generator's four call points once per process (idempotent).
 
     Called where a param-grid terrain cfg is built, i.e. before any env constructs a
@@ -254,8 +259,16 @@ def install() -> None:
     pre-kit window (P001/P003) by :func:`_patch_when_imported`; the invariant is unchanged,
     because that module cannot be reached before it is imported, and importing it is what
     applies the patch.
+
+    Args:
+        column_seed: replay this seed on the global streams before every watched cell generates.
+            A column's ground then depends on ``(cfg, seed)`` alone and does not move when other
+            columns are selected ahead of it, so a subset board stands on the full suite's ground.
+            None keeps the generator's stream order, which is how the v1/v2 suites were frozen.
+            The probe is a watcher except for this one act, and only when asked.
     """
-    global _INSTALLED
+    global _INSTALLED, _COLUMN_SEED
+    _COLUMN_SEED = column_seed
     if _INSTALLED:
         return
     _INSTALLED = True
@@ -287,13 +300,13 @@ def record(cfg, *, verify: bool = True) -> dict:
     return record
 
 
-def generate_record(cfg, *, device: str = "cpu") -> dict:
+def generate_record(cfg, *, device: str = "cpu", column_seed: int | None = None) -> dict:
     """Install the probe, run a real generator with ``cfg``, and return its record.
 
     The offline path for handing a consumer a record a **real generation** produced: the
     generator owns the split, so a test or an offline check must not write the mapping itself.
     """
-    install()
+    install(column_seed=column_seed)
     from isaaclab.terrains import TerrainGenerator
 
     TerrainGenerator(cfg=cfg, device=device)

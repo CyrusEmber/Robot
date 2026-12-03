@@ -102,23 +102,82 @@ def fingerprint_verdict(declared: dict | None, key: str, actual, *, engine_bound
             "reason": f"{key} is {actual} but the protocol froze {declared[key]}"}
 
 
+def _combine(verdicts) -> str:
+    """One verdict out of many, by the least they prove: one mismatch outranks every match."""
+    for verdict in (MISMATCH, UNKNOWN, NOT_DECLARED, MATCH):
+        if verdict in verdicts:
+            return verdict
+    return MATCH
+
+
 def compare(protocol: dict, cfg_digest: str, geometry_digest: str, env: dict) -> dict:
     """Both fingerprints against the protocol's declaration, plus the environment they were read in."""
     declared = protocol.get("suite_expected")
     cfg = fingerprint_verdict(declared, "cfg_digest", cfg_digest, engine_bound=False)
     geometry = fingerprint_verdict(declared, "geometry_digest", geometry_digest,
-                                  engine_bound=True, env=env)
-    states = (cfg["verdict"], geometry["verdict"])
-    if MISMATCH in states:
-        verdict = MISMATCH
-    elif UNKNOWN in states:
-        verdict = UNKNOWN
-    elif NOT_DECLARED in states:
-        verdict = NOT_DECLARED
-    else:
-        verdict = MATCH
+                                   engine_bound=True, env=env)
+    verdict = _combine((cfg["verdict"], geometry["verdict"]))
     return {"verdict": verdict, "declared": declared, "geometry_env": env,
             "cfg": cfg, "geometry": geometry}
+
+
+def column_cfg_digests(importer) -> dict[str, str]:
+    """The ``cfg_digest`` of every column of ``importer``, keyed by column name.
+
+    The importer and the generator's shared settings, plus that one sub-terrain: everything that
+    shapes the column's ground. Which other columns were selected is left out (``sub_terrains``
+    is replaced by the one column, ``num_cols`` dropped), so a column's digest is the same on a
+    subset board as on the full suite -- which is what makes it comparable under a selection.
+    """
+    from evaluation import cfg_snapshot
+
+    snapshot = cfg_snapshot.snapshot(importer)
+    shared = {key: value for key, value in snapshot["terrain_generator"].items()
+              if key not in ("sub_terrains", "num_cols")}
+    return {name: cfg_snapshot.digest({**snapshot, "terrain_generator": {**shared, "sub_terrain": sub}})
+            for name, sub in snapshot["terrain_generator"]["sub_terrains"].items()}
+
+
+def compare_columns(protocol: dict, cfg_digests: dict[str, str], geometry_digests: dict[str, str | None],
+                    env: dict | None) -> dict:
+    """Every selected column against the fingerprint the protocol froze for it by name.
+
+    A subset board is not the suite the whole-suite digests were frozen on: it has fewer
+    columns, so its importer cfg and its grid differ by construction. What must not differ is
+    each selected column's ground, so each is compared with ``suite_expected.columns[name]`` --
+    never with the whole-suite digests, which would refuse every subset, and never on the
+    strength of its neighbours. A column the protocol froze nothing for reads as not declared,
+    which :func:`start_refusal` answers from v4 on exactly like an unlocked protocol.
+
+    Args:
+        protocol: the protocol, with its ``suite_expected.columns`` table.
+        cfg_digests: :func:`column_cfg_digests` of the board that was built.
+        geometry_digests: the generated ground per column name (a missing name is ``None``).
+        env: the environment the geometry was generated in.
+
+    Returns:
+        The same shape as :func:`compare`, with each stage's per-column findings under
+        ``stage["columns"]`` and ``declared`` being the protocol's column table.
+    """
+    declared = (protocol.get("suite_expected") or {}).get("columns") or {}
+    columns = {name: {
+        "cfg": fingerprint_verdict(declared.get(name), "cfg_digest", cfg_digests[name], engine_bound=False),
+        "geometry": fingerprint_verdict(declared.get(name), "geometry_digest", geometry_digests.get(name),
+                                        engine_bound=True, env=env),
+    } for name in cfg_digests}
+
+    def stage(key: str) -> dict:
+        findings = {name: column[key] for name, column in columns.items()}
+        unproven = [name for name, finding in findings.items() if finding["verdict"] != MATCH]
+        reasons = "; ".join(
+            findings[name].get("reason") or f"the protocol froze no {key} for column {name}" for name in unproven
+        )
+        verdicts = tuple(finding["verdict"] for finding in findings.values())
+        return {"verdict": _combine(verdicts), "reason": reasons or None, "columns": findings}
+
+    cfg, geometry = stage("cfg_digest"), stage("geometry_digest")
+    return {"verdict": _combine((cfg["verdict"], geometry["verdict"])), "declared": declared,
+            "geometry_env": env, "cfg": cfg, "geometry": geometry}
 
 
 def start_refusal(protocol: dict, lock: dict, *, stage: str) -> str | None:
@@ -139,11 +198,20 @@ def start_refusal(protocol: dict, lock: dict, *, stage: str) -> str | None:
     return None
 
 
-def fingerprint_block(protocol: dict, cfg_digest: str, geometry_digest: str, env: dict) -> str:
-    """The ``suite_expected`` block to paste, as JSON (approving one is a deliberate act)."""
-    return json.dumps({
+def fingerprint_block(protocol: dict, cfg_digest: str, geometry_digest: str, env: dict,
+                      columns: dict[str, dict[str, str]] | None = None) -> str:
+    """The ``suite_expected`` block to paste, as JSON (approving one is a deliberate act).
+
+    Args:
+        columns: per-column ``cfg_digest`` / ``geometry_digest``, added as the ``columns`` table a
+            subset selection is checked against. Omitted for a suite that is never selected from.
+    """
+    block = {
         "name": protocol.get("suite"),
         "cfg_digest": cfg_digest,
         "geometry_digest": geometry_digest,
         "geometry_env": env,
-    }, indent=2, ensure_ascii=False)
+    }
+    if columns:
+        block["columns"] = columns
+    return json.dumps(block, indent=2, ensure_ascii=False)

@@ -1,0 +1,79 @@
+# Locomotion-Eval-v5 -- frozen evaluation protocol contract.
+# 落库即冻结,只读。语义改动(时间线/阈值/地形/DR/指标口径/采样帧) = 新建 locomotion_eval_vN.yaml。
+#
+# 相对 v4 的唯一变化 = **套件换成 lizard_suite_v3**,并声明列内朝向与默认列:
+#   - 套件 v3:v2 的 9 列几何不变,新增 inv_slope_10deg、inv_stairs_10cm 两个倒置列(出生点在坑底,各朝向均为上坡),
+#     外圈 border_width 加宽到 30 m,30 s 时间线在 flat 单列跑得完。
+#   - suite_layout.headings:每列 8 个 env,列内第 k 个 env 的出生 yaw = -pi + k*45 deg,
+#     由 locomotion/events.py 的 reset_root_state_heading_grid 在 reset_base 事件层给出,
+#     构造期复位与 rollout 内自动复位同一函数,朝向不会被冲回 0。
+#   - suite_layout.default_terrains:不给 --terrains 时只跑 flat 列;all 才是全部列。
+# 时间线 / 阈值 / DR 定义 / 各指标口径 / 采样帧照抄 v4。v1~v4 冻结不动,其记录不得与 v5 混表;
+# 子集行只与同子集行比。
+#
+# suite_expected 已冻结(2026-12-03,本机 RTX 3060 Ti / PhysX 6.0.0.1,`--print-suite-fingerprint --terrains all`
+# 打印后人工粘贴)。换机重跑时 geometry_digest 会因 geometry_env 不同而拒跑,属预期行为。
+
+name: Locomotion-Eval-v5
+version: 5
+supersedes: locomotion_eval_v4.yaml
+
+# episode 与命令时间线(命令脚本与指标切窗同源,永不分家)
+episode_length_s: 30.0
+command_timeline:
+  - {t: 0.0,  vx: 0.5, vy: 0.0, wz: 0.0}
+  - {t: 5.0,  vx: 1.0, vy: 0.0, wz: 0.0}
+  - {t: 10.0, vx: 1.5, vy: 0.0, wz: 0.0}
+  - {t: 15.0, vx: 1.0, vy: 0.0, wz: 0.5}
+  - {t: 20.0, vx: 1.0, vy: 0.0, wz: -0.5}
+  - {t: 25.0, vx: 0.0, vy: 0.0, wz: 0.0}   # stop 段 -> 停车超调指标
+
+modes: [nominal, robust]
+
+# robust: 固定 seed 的 DR(复用任务自带 DR cfg,跨 run 同一组实现值) + recovery push
+robust:
+  dr: fixed_seed
+  recovery_push:
+    t: 12.0          # 冲击时刻 [s]
+    kick_mps: 4.0    # 水平冲击幅值 [m/s], 72kg 蜥蜴尺度
+    direction: fixed_per_env   # 每 env 固定方向(eval seed 决定)
+
+# 指标口径(冻结,与 v4 逐字相同)
+metrics:
+  tracking_lin_threshold_mps: 0.5
+  tracking_ang_threshold_radps: 0.4
+  fall:
+    tilt_deg: 40.0
+    base_height_ratio: 0.6
+    sustain_s: 0.5
+  recovery:
+    threshold_mps: 0.25
+    sustain_s: 0.5
+  energy:
+    normalize: per_meter
+
+# 地形套件(suites.py 提供构造;列序 == LIZARD_SUITE_V3_NAMES)
+suite: lizard_suite_v3
+suite_layout:
+  num_rows: 1
+  num_cols: 11
+  envs_per_terrain: 8
+  headings: 8
+  default_terrains: [flat]
+
+suite_expected:
+  name: lizard_suite_v3
+  cfg_digest: e4c4d88d45f1186693aafa937e3b6d2e141eeb006031c68022786ec4f11f3fe8
+  geometry_digest: "sha256:3a469e25c82280296b13197dd8b9c116c2134b4e7ea9f1e1074856bb24943a45"
+  geometry_env:
+    sim_version: 6.0.0.1
+    physx_version: 6.0.0.1
+    numpy_version: 2.5.2
+    warp_version: 1.13.0
+    torch_version: 2.10.0+cu128
+    gpu: NVIDIA GeForce RTX 3060 Ti
+    gpu_compute_capability: "8.6"
+    git_rev_isaaclab: 28a37cecdd43
+
+# latency 注入尚未实现(PLAN.md 挂账 #6): robust 模式下 latency 指标记 N/A
+latency: not_available

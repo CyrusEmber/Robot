@@ -263,8 +263,8 @@ def test_video_matrix_gears_resolve_against_the_suite() -> None:
             raise AssertionError(f"parse_speeds({bad!r}) was accepted")
 
     assert video_matrix.parse_terrains("plane") == ["plane"]
-    assert video_matrix.parse_terrains(",".join(["plane", *suites.LIZARD_SUITE_V2_NAMES]))[1:] == \
-        suites.LIZARD_SUITE_V2_NAMES, "every frozen column must be reachable as a terrain gear"
+    assert video_matrix.parse_terrains(",".join(["plane", *suites.LIZARD_SUITE_V3_NAMES]))[1:] == \
+        suites.LIZARD_SUITE_V3_NAMES, "every frozen column must be reachable as a terrain gear"
     try:
         video_matrix.parse_terrains("plane,tilted")
     except SystemExit as exc:
@@ -272,12 +272,12 @@ def test_video_matrix_gears_resolve_against_the_suite() -> None:
     else:
         raise AssertionError("an unknown terrain gear was accepted")
 
-    frozen_before = dict(suites._LIZARD_SUITE_V2_GENERATOR.sub_terrains)
+    frozen_before = dict(suites._LIZARD_SUITE_V3_GENERATOR.sub_terrains)
     board = video_matrix.gear_terrain("rough_b", None)
     assert list(board.terrain_generator.sub_terrains) == ["rough_b"], board.terrain_generator.sub_terrains
     assert (board.terrain_generator.num_rows, board.terrain_generator.num_cols) == (1, 1)
     assert board.terrain_generator.seed == suites.SUITE_SEED, "a gear must be the seeded board"
-    assert dict(suites._LIZARD_SUITE_V2_GENERATOR.sub_terrains) == frozen_before, \
+    assert dict(suites._LIZARD_SUITE_V3_GENERATOR.sub_terrains) == frozen_before, \
         "narrowing a gear edited the frozen suite in place: the next gear would get fewer columns"
     plane = object()
     assert video_matrix.gear_terrain("plane", plane) is plane, \
@@ -414,44 +414,53 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
     from io import BytesIO
     from unittest.mock import patch
 
+    from isaaclab.envs import mdp
     from isaaclab.sensors import SensorBaseCfg
+    import pytest
     import yaml
 
     from evaluation import experiment_eval, suites
     from evaluation.components.dr_controller import apply_eval_mode
     from experiments.lizard2 import flat_v7
+    from locomotion.events import reset_root_state_heading_grid
 
     source = (_REPO / "evaluation" / "eval.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_prepare_env")
+    fns = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+           and node.name in ("_spawn_headings", "_prepare_env")]
+    assert len(fns) == 2, "the eval functions under test must both exist in eval.py"
     exp_path = _REPO / "experiments" / "lizard2" / "flat_v7.py"
-    namespace = {
-        "BytesIO": BytesIO,
-        "args_cli": argparse.Namespace(
-            checkpoint=_REPO / "unused.pt", checkpoint_sha256=None,
-            experiment_files=(exp_path, {}), exp=exp_path, allow_drift=False,
-            envs_per_terrain=None, seed=123, device=None, mode="nominal",
-        ),
-        "suites": suites,
-        "_SUITE_REGISTRY": {"lizard_suite_v2": (None, suites.lizard_suite_v2)},
-        "apply_eval_mode": apply_eval_mode,
-    }
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "eval.py", "exec"), namespace)
-    protocol_path = _REPO / "evaluation" / "protocols" / "locomotion_eval_v3.yaml"
-    protocol = yaml.safe_load(protocol_path.read_text(encoding="utf-8"))
-    with patch.object(
-        experiment_eval, "configurations",
-        return_value=(flat_v7.make_env_cfg(), flat_v7.make_runner_cfg(), {}, {"status": "unavailable"}, flat_v7),
-    ), patch.object(
-        experiment_eval, "checkpoint_snapshot", return_value=(BytesIO(b"ckpt"), {"path": "unused.pt", "sha256": "0"}),
-    ), patch.object(
-        experiment_eval, "checkpoint_signature", return_value={},
-    ):
-        env_cfg, _, _, _, _, _ = namespace["_prepare_env"](protocol)
+    args = argparse.Namespace(
+        checkpoint=_REPO / "unused.pt", checkpoint_sha256=None,
+        experiment_files=(exp_path, {}), exp=exp_path, allow_drift=False,
+        envs_per_terrain=None, seed=123, device=None, mode="nominal", terrains=None,
+    )
+    namespace = {"BytesIO": BytesIO, "args_cli": args, "suites": suites, "apply_eval_mode": apply_eval_mode}
+    exec(compile(ast.Module(body=fns, type_ignores=[]), "eval.py", "exec"), namespace)
+    protocols = _REPO / "evaluation" / "protocols"
+
+    def prepare(name: str, envs_per_terrain: int | None = None):
+        protocol = yaml.safe_load((protocols / f"{name}.yaml").read_text(encoding="utf-8"))
+        args.envs_per_terrain = envs_per_terrain
+        with patch.object(
+            experiment_eval, "configurations",
+            return_value=(flat_v7.make_env_cfg(), flat_v7.make_runner_cfg(), {}, {"status": "unavailable"},
+                          flat_v7),
+        ), patch.object(
+            experiment_eval, "checkpoint_snapshot",
+            return_value=(BytesIO(b"ckpt"), {"path": "unused.pt", "sha256": "0"}),
+        ), patch.object(
+            experiment_eval, "checkpoint_signature", return_value={},
+        ):
+            return namespace["_prepare_env"](protocol)[0]
+
+    env_cfg = prepare("locomotion_eval_v3")
     assert isinstance(env_cfg.scene.head_ground_contact, SensorBaseCfg)
     floor = env_cfg.scene.terrain.prim_path + "/terrain/mesh"
     assert env_cfg.scene.head_ground_contact.filter_prim_paths_expr == [floor]
     assert env_cfg.terminations.head_ground_contact.params["floor_prim_path"] == floor
+    assert env_cfg.scene.num_envs == 72 and env_cfg.events.reset_base.func is mdp.reset_root_state_uniform, \
+        "a protocol without headings must spawn every env at yaw 0, as before"
     env_cfg.scene.terrain.prim_path = "/World/custom"
     suites.bind_head_ground_to_terrain(env_cfg)
     assert env_cfg.scene.head_ground_contact.filter_prim_paths_expr == ["/World/custom/terrain/mesh"]
@@ -463,6 +472,35 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
         pass
     else:
         raise AssertionError("unknown terrain cannot be silently bound to a guessed collider")
+
+    # v5: the selection is built (flat alone, one column of 8), and the heading grid sits on the
+    # reset event itself -- the one place both the construction-time reset and the auto-reset pass
+    args.terrains = ["flat"]
+    env_cfg = prepare("locomotion_eval_v5")
+    assert list(env_cfg.scene.terrain.terrain_generator.sub_terrains) == ["flat"], "selection must be built"
+    assert env_cfg.scene.num_envs == 8
+    assert env_cfg.events.reset_base.func is reset_root_state_heading_grid
+    assert env_cfg.events.reset_base.params["headings"] == 8
+
+    # the gate that keeps the grid honest: a policy reading a yaw-dependent term is refused
+    args.terrains = None
+    with pytest.raises(ValueError, match="headings=8 must equal envs_per_terrain=4"):
+        prepare("locomotion_eval_v5", envs_per_terrain=4)
+    args.envs_per_terrain = None
+    yawful = flat_v7.make_env_cfg()
+    yawful.observations.policy.base_lin_vel.func = mdp.root_quat_w
+    with patch.object(
+        experiment_eval, "configurations",
+        return_value=(yawful, flat_v7.make_runner_cfg(), {}, {"status": "unavailable"}, flat_v7),
+    ), patch.object(
+        experiment_eval, "checkpoint_snapshot",
+        return_value=(BytesIO(b"ckpt"), {"path": "unused.pt", "sha256": "0"}),
+    ), patch.object(
+        experiment_eval, "checkpoint_signature", return_value={},
+    ):
+        with pytest.raises(ValueError, match="term 'base_lin_vel' is 'root_quat_w'"):
+            namespace["_prepare_env"](yaml.safe_load((protocols / "locomotion_eval_v5.yaml").read_text(
+                encoding="utf-8")))[0]
 
 
 def _main() -> None:

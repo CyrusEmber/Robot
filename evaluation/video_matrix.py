@@ -17,9 +17,10 @@ sits outside the recipe's command box is recorded as ``in_recipe_box: false`` so
 never mistaken for in-distribution evidence.
 
 Gears are free: ``--speeds 1.5,3`` x ``--terrains plane,slope_10deg,rough_b`` is six cells. The
-terrain gears are the names of the frozen suite (``suites.LIZARD_SUITE_V2_NAMES``) plus ``plane``
+terrain gears are the names of the frozen suite (``suites.LIZARD_SUITE_V3_NAMES``) plus ``plane``
 for the recipe's own ground; a suite gear is built as a single-column board with that one
-sub-terrain, so every clip faces the same geometry as every other clip of the same gear.
+sub-terrain, generated the way the metrics generate it (``suites.pin_ground``), so every clip of
+a gear faces the ground the metrics stood on.
 
 The command is injected every step (the same mechanism ``eval.py`` uses) and the term is frozen
 first, otherwise the framework resamples it and the clip is not the speed that was asked for.
@@ -30,9 +31,9 @@ its first frame and never moves it again, so the follow is one camera-prim updat
 is what makes longer clips worth shooting at all.
 
 Clip length is the caller's call, and on suite gears it is the thing to think about: a suite board
-is 16 m across with flat borders, so at 3 m/s the graded patch is crossed in a couple of seconds and
-the rest of the clip is the robot on flat ground (or off the board entirely). ``--seconds`` defaults
-to 10 for the recipe's own plane, which is infinite.
+is one 16 m column on a 30 m flat border, so the graded patch is crossed in a few seconds and the
+rest of the clip is the robot on flat ground. ``--seconds`` defaults to 10, which is 30 m at
+3 m/s and stays on the board.
 """
 
 from __future__ import annotations
@@ -153,7 +154,7 @@ def parse_terrains(text: str) -> list[str]:
     """``"plane,rough_b"`` -> validated names, unknown gear refused with the whole menu."""
     from evaluation import suites
 
-    allowed = [PLANE, *suites.LIZARD_SUITE_V2_NAMES]
+    allowed = [PLANE, *suites.LIZARD_SUITE_V3_NAMES]
     gears = []
     for token in text.split(","):
         token = token.strip()
@@ -173,11 +174,8 @@ def gear_terrain(gear: str, recipe_terrain):
         return recipe_terrain
     from evaluation import suites
 
-    board = suites.lizard_suite_v2()
-    generator = board.terrain_generator
-    generator.sub_terrains = {gear: generator.sub_terrains[gear]}
-    generator.num_rows = 1
-    generator.num_cols = 1
+    board = suites.select_terrains(suites.lizard_suite_v3(), [gear])
+    board.terrain_generator.num_rows = 1
     return board
 
 
@@ -227,6 +225,8 @@ def record_cell(cell: dict, args) -> dict:
 
     cfg.scene.terrain = gear_terrain(cell["terrain"], cfg.scene.terrain)
     suites.bind_head_ground_to_terrain(cfg)
+    if cell["terrain"] != PLANE:
+        suites.pin_ground("lizard_suite_v3")
     if cfg.curriculum is not None:
         cfg.curriculum.terrain_levels = None
     cfg.scene.num_envs = args.num_envs
