@@ -102,7 +102,7 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
         common += ["--device", device]
     if allow_drift:
         common += ["--allow-drift"]
-    experiment = ["--exp", str(exp.resolve())] if exp is not None else
+    experiment = ["--exp", str(exp.resolve())] if exp is not None else []
 
     metrics_args = ["--terrains", ",".join(terrain_names)] if terrain_names else []
     metrics_code = _run([sys.executable, str(_REPO / "evaluation/eval.py"), *common, *experiment,
