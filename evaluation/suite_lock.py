@@ -175,7 +175,7 @@ def compare_columns(protocol: dict, cfg_digests: dict[str, str], geometry_digest
         verdicts = tuple(finding["verdict"] for finding in findings.values())
         return {"verdict": _combine(verdicts), "reason": reasons or None, "columns": findings}
 
-    cfg, geometry = stage("cfg_digest"), stage("geometry_digest")
+    cfg, geometry = stage("cfg"), stage("geometry")
     return {"verdict": _combine((cfg["verdict"], geometry["verdict"])), "declared": declared,
             "geometry_env": env, "cfg": cfg, "geometry": geometry}
 
