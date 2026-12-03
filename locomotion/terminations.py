@@ -41,7 +41,7 @@ class HeadGroundContactDwell(ManagerTermBase):
         self._steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
 
     def __call__(self, env, sensor_name: str, head_body_name: str, floor_prim_path: str,
-                 threshold: float = 1.0, dwell_s: float = 0.5) -> torch.Tensor:
+                 threshold: float, dwell_s: float) -> torch.Tensor:
         """Consume the last control window; threshold [N], continuous dwell [s]."""
         history = self._sensor.data.force_matrix_w_history
         if history is None:

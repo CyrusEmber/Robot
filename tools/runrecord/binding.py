@@ -6,7 +6,7 @@
 # -*- coding: utf-8 -*-
 """The binding primitives: how a record names the bytes and the commit it depended on.
 
-Training provenance and evaluation share the revision abbreviation and the bare SHA-256
+Training provenance and evaluation share the bare SHA-256
 digest. Formats that store a ``sha256:`` prefix add it when writing their record. Keep these
 primitives usable without starting the simulator.
 """
@@ -20,7 +20,7 @@ import subprocess
 REV_LENGTH = 12
 """Characters a recorded revision carries.
 
-Training and evaluation use the same fixed length. Git's automatically selected
+Evaluation records use this fixed length; training provenance keeps the full HEAD. Git's automatically selected
 abbreviation can grow with the object database.
 """
 
