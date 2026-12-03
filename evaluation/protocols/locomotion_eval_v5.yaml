@@ -12,7 +12,8 @@
 # 子集行只与同子集行比。
 #
 # suite_expected 已冻结(2026-12-03,本机 RTX 3060 Ti / PhysX 6.0.0.1,`--print-suite-fingerprint --terrains all`
-# 打印后人工粘贴)。换机重跑时 geometry_digest 会因 geometry_env 不同而拒跑,属预期行为。
+# 打印后人工粘贴;初版 geometry_digest 取自 select_terrains 污染冻结对象的 bug 版本,当日修复后重新冻结)。
+# 换机重跑时 geometry_digest 会因 geometry_env 不同而拒跑,属预期行为。
 
 name: Locomotion-Eval-v5
 version: 5
@@ -64,7 +65,7 @@ suite_layout:
 suite_expected:
   name: lizard_suite_v3
   cfg_digest: e4c4d88d45f1186693aafa937e3b6d2e141eeb006031c68022786ec4f11f3fe8
-  geometry_digest: "sha256:3a469e25c82280296b13197dd8b9c116c2134b4e7ea9f1e1074856bb24943a45"
+  geometry_digest: "sha256:de29b4988db07ae1237f671c558c42b39da941f01acc12db446b6ffa928b133c"
   geometry_env:
     sim_version: 6.0.0.1
     physx_version: 6.0.0.1
@@ -74,6 +75,40 @@ suite_expected:
     gpu: NVIDIA GeForce RTX 3060 Ti
     gpu_compute_capability: "8.6"
     git_rev_isaaclab: 28a37cecdd43
+  columns:
+    flat:
+      cfg_digest: aa823278ee3ebb069a0f5e44ebe743e217c4bae8e76653d72773e0ea9609bec7
+      geometry_digest: "sha256:266d03957405312fd50a7d392556d2a4acce6866fdc5f851d0f57827b7694d33"
+    slope_5deg:
+      cfg_digest: 4fff295e692e1c4991e3d75796067e4acbf900db1a7ec19a3b87e87487acb95b
+      geometry_digest: "sha256:f39e3b337350b89bb597833129f7d730e631829849c4a5affa3c69b4317c485a"
+    slope_10deg:
+      cfg_digest: 09692ad252cb23fc80f02f06ce67fcf7c443ec8fcecb36cd769bf4918a9a5bbb
+      geometry_digest: "sha256:6644c32f3664db921875ac74f34f79539e618aa01a02926d2107956e7a4743fa"
+    inv_slope_10deg:
+      cfg_digest: 0f63a2ab2cf3b2ad67d389a7a6d492909dc0ad012e2257d57129c420d624823b
+      geometry_digest: "sha256:be273e4d0add60d642f3b1cf53cdb97b1c3d875589503adc52eec99e484d9d3e"
+    stairs_10cm:
+      cfg_digest: b3c86975d493b016c31682b5982f0e6f29939c3febdabb8a0beca33d55c902cc
+      geometry_digest: "sha256:fe351eed4aed07cf3739c6e2c69bbe456adf753644fc2e842ab7d09fbb5fcb9b"
+    stairs_20cm:
+      cfg_digest: 91f356852c52e3e7662efaf3c000b2ef7faa602e171d9a45c5cb2592e9cb5fd6
+      geometry_digest: "sha256:b3a42a53d557862eafa02ba963e68111994f8268d32c8d8ea35dcaf6f3963d0e"
+    inv_stairs_10cm:
+      cfg_digest: f677970e5801642e7a12a04464e3b6bb5f783b8c2af8ee93a54627ccefed5340
+      geometry_digest: "sha256:7175880c97153507daa5687d73e53d9ec28f69d5833e30ff416a70e7853b7618"
+    rough_a:
+      cfg_digest: 8903311b29d4126f847be7a67a571242e3b25a3187650f82df82a6462ad53e50
+      geometry_digest: "sha256:ce5eab9209960d09f27460a1ea6e261e31d6328c15206f6356074d786fa57c34"
+    rough_b:
+      cfg_digest: 4bfd6d026e77b5feffb2651a2a6980b9bf06b9214ce9569b0c65f3398e1a13a7
+      geometry_digest: "sha256:3ed109033dacb3339e9402e6ada42944cf6b0f605731213f91c23b2d5aabc35f"
+    gap_20cm:
+      cfg_digest: 3e0157911f64b913c1e2cb2732e38925cf3883a6da9bd22d33d0c8e356cc2306
+      geometry_digest: "sha256:a57654aa71e95f0acf4fd0330226a91f533ca18ed0b3337dae626448fa02a8ba"
+    gap_40cm:
+      cfg_digest: ceb893e5348903094c53a10847b119854e4ed8e5bff1a789697813b77abd97e8
+      geometry_digest: "sha256:18118c4f78a5c6a22967ffad668680c78335ac30bc7985d67a7eabf68911ac8b"
 
 # latency 注入尚未实现(PLAN.md 挂账 #6): robust 模式下 latency 指标记 N/A
 latency: not_available
