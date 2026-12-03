@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sys
 
-from locomotion.env import load_experiment, make_runner_cfg
+from locomotion.env import experiment_urdf, load_experiment, make_runner_cfg
 from locomotion.run import asset_fingerprints
 from tools.runrecord.binding import sha256_bytes, sha256_file
 
@@ -126,12 +126,6 @@ def check_inference_config(checkpoint: Path, env_cfg, runner_cfg, *,
         print(f"Allowing inference config drift: {exc}", file=sys.stderr, flush=True)
         return {"status": "drifted", "allow_drift": True, "diff": str(exc)}
     return {"status": "matched", "allow_drift": bool(allow_drift)}
-
-
-def experiment_urdf(experiment) -> Path | None:
-    """Resolve the robot URDF from ``experiment.ROBOT`` or a legacy module-level ``URDF_PATH``."""
-    robot = getattr(experiment, "ROBOT", None)
-    return getattr(robot, "URDF_PATH", None) or getattr(experiment, "URDF_PATH", None)
 
 
 def height_scanner_prim_path(env_cfg, experiment) -> str:

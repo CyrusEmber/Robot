@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from isaaclab.app import AppLauncher
 
-from locomotion.env import load_experiment, make_env, make_runner_cfg, wrap_env
+from locomotion.env import experiment_urdf, load_experiment, make_env, make_runner_cfg, wrap_env
 from locomotion.run import interface_signature, write_json, write_provenance
 
 _DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "runs"
@@ -83,9 +83,7 @@ def main() -> None:
             dump_yaml(str(run / "resolved_cfg.yaml"), {"env": env_cfg.to_dict(), "runner": runner_cfg.to_dict()})
             env = make_env(env_cfg)
             cleanup.callback(env.close)
-            robot_mod = getattr(experiment, "ROBOT", None)
-            urdf_path = getattr(robot_mod, "URDF_PATH", None) or getattr(experiment, "URDF_PATH", None)
-            write_provenance(run, experiment_path, env_cfg.scene.robot.spawn.usd_path, urdf_path)
+            write_provenance(run, experiment_path, env_cfg.scene.robot.spawn.usd_path, experiment_urdf(experiment))
 
             signature = interface_signature(env)
             write_json(run / "interface_signature.json", signature)

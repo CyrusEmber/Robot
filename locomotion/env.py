@@ -25,6 +25,12 @@ def load_experiment(path: Path):
     return experiment
 
 
+def experiment_urdf(experiment) -> Path | None:
+    """Resolve the robot URDF from ``experiment.ROBOT`` or a legacy module-level ``URDF_PATH``."""
+    robot = getattr(experiment, "ROBOT", None)
+    return getattr(robot, "URDF_PATH", None) or getattr(experiment, "URDF_PATH", None)
+
+
 def make_runner_cfg(experiment):
     """Build the experiment's runner cfg, migrated to the installed rsl-rl version."""
     from isaaclab_rl.rsl_rl import handle_deprecated_rsl_rl_cfg
