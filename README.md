@@ -5,7 +5,7 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 1. **定义机体**。在 [圆足机体](robots/lizard2/round_feet/robot.py) 定义资产、身体部位、动作关节顺序、默认缩放/限幅和 PD。
 2. **定义实验**。在 [v7 实验](experiments/lizard2/flat_v7.py) 绑定 `ROBOT = lizard2_round_feet`，配置观测、动作、奖励、终止、随机化和 PPO。试新想法直接复制实验文件改参数即可；改机体只改机体模块。
 3. **训练**。运行 `.\train.cmd --exp experiments/lizard2/flat_v7.py --viz none`。只训练，不串接评测，训完按下一步手动评测。训练接受工作区改动，每个 Run 在仓根 `runs/`（本机，不入库，首次训练自动创建；`--output-root` 可覆盖）下独立保存生效配置、Git 差异、接口签名、权重和 TensorBoard。
-4. **评测和看片**。运行 `.\eval.cmd --ckpt <Run/model_5999.pt> --protocol locomotion_eval_v3`。打开输出目录中的 `metrics/eval.json` 和 `video/plane_overview.mp4`。历史 v7 权重旁需要保留 `model_5999.pt.interface.json`，命令再加 `--exp experiments/lizard2/flat_v7.py`。2026-11-25 前训练的 Run 的 `provenance.json` 记的是旧路径 `rl_exp/lizard2_v7.py`，回读必须显式传 `--exp`。手动评测可选 `--mode nominal`。
+4. **评测和看片**。运行 `.\eval.cmd --ckpt <Run/model_5999.pt> --protocol locomotion_eval_v3`。打开输出目录中的 `metrics/eval.json` 和 `video/` 下的 mp4。历史 v7 权重旁需要保留 `model_5999.pt.interface.json`，命令再加 `--exp experiments/lizard2/flat_v7.py`。2026-11-25 前训练的 Run 的 `provenance.json` 记的是旧路径 `rl_exp/lizard2_v7.py`，回读必须显式传 `--exp`。手动评测可选 `--mode nominal`。
 
 代码目录（`robots/`、`experiments/`、`locomotion/`、`evaluation/`、`tools/`、`blender/`、`tests/`）在仓根。训练输出根已迁到仓根 `runs/`（本机，不入库）。`rl_exp/` 已不存在：旧诊断目录 `rl_exp/out/` 与旧掌足母本 `rl_exp/lizard2_palm_spatial/` 都已压缩归档到本机 `archive/*.zip`（不入库），内容见[退网说明](archive/rl_exp-out-retired-20261202.md)；文档与记录里的 `rl_exp/...` 路径，对应 zip 内同一相对路径，解压到仓根即复原。现存的 Run 都在 `runs/`。
 
@@ -17,7 +17,9 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 
 - `metrics/eval.json` 保存实际工况、指标、有效样本和缺测。robust 另有扰动和恢复数据。[评测协议](evaluation/protocols/)定义采样和阈值，协议没有总通过阈值时，报告保留未定义。
 - 指标默认只跑 flat 列（v5 协议下 30 s 跑得完），`--terrains all` 才是全部地形列。非 flat 列只有出生点附近是该地形，之后走在 30 m 外圈平地上，completion 不能当整段地形成绩。子集行只与同子集行比。
-- `video/matrix.json` 索引三档速度 × 三个视角的九段原片，合成片为带标签的 overview。视频默认 plane（无限平地 nominal 工况），显式给 `--terrains` 才走套件列。扰动与恢复在定量评测中测量。
+- 视频默认走协议线：与 `eval.json` 同协议、同 mode、同 seed，回放协议整条命令时间线（含转向段），robust 带推力。每个地形列一次回放，3 个相机（side、front、rear_oblique）跟随该列第一个 env，非目标 env 隐藏，产出 3 个整段 mp4（帧数 = 协议时长 x 50 fps）。`video/matrix.json` 索引这些片段。
+- 失败片段：`eval.json` 的 `report_only.per_env` 有 `failed` 的 env 时（`first_done < num_steps-1`），另起一次回放，3 个相机跟随 first_done 最小的失败 env（并列取序号小），只录到第 `first_done-1` 步，片段帧数 = `first_done`，文件名带 env 序号和终止项名，回放里 first_done 与 `eval.json` 不一致时 `matrix.json` 标 `not_reproduced`。只录第一个失败 env，不含 never_recovered；单独跑 `video_matrix.py` 没有 `per_env`，不录失败片段。
+- 恒速线已退网：`video_matrix.py` 不再有 `--speeds`、`--seconds`、`--eye` 等单段镜头参数，也不再合成 overview。要看超协议速度，另写诊断脚本放 `tools/diagnose/`。clip 画面由 640x360 补边成 640x368（imageio 的 macro_block_size=16），帧数不变。robust 的 clip 在 `matrix.json` 里带 `perturbation`，字段名与 `eval.json` 的 `conditions.perturbation` 相同。扰动与恢复在定量评测中测量。
 - 头触地终止对所有地形网格生效（包括倒台阶上坡时头撞台阶竖面）。
 - `metrics/` 和 `video/` 各有 `execution.json` 及日志，记录命令、时间和退出状态。看完指标和录像再决定下一步。
 

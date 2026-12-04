@@ -11,7 +11,6 @@ import argparse
 import datetime
 import importlib.metadata
 from importlib.util import find_spec
-from io import BytesIO
 import json
 import math
 import os
@@ -61,6 +60,7 @@ AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 from evaluation.experiment_eval import (
     check_output_dir, eval_dir_name, experiment_files, experiment_source, experiment_task,
+    perturbation_reference, prepare_env, recovery_push, spawn_yaws,
 )
 
 args_cli.checkpoint = args_cli.checkpoint.resolve()
@@ -95,7 +95,6 @@ from evaluation import record  # noqa: E402  (the eval record format, ARCH_PLAN 
 from evaluation import suites  # noqa: E402
 from evaluation import suite_lock  # noqa: E402  (the suite fingerprint lock, ARCH_PLAN Step 3.3)
 from evaluation.components.command_player import CommandPlayer  # noqa: E402
-from evaluation.components.dr_controller import apply_eval_mode  # noqa: E402
 from evaluation.components import recovery as recovery_mod  # noqa: E402
 
 _HARNESS_DIR = pathlib.Path(__file__).resolve().parent
@@ -196,11 +195,6 @@ def _suite_reference(protocol: dict, env_cfg, terrains: list[str]) -> dict:
     }
 
 
-def _spawn_headings(protocol: dict) -> int:
-    """Headings per column the protocol declares, 0 when every env spawns at yaw 0."""
-    return int((protocol.get("suite_layout") or {}).get("headings") or 0)
-
-
 def _physx_version() -> str:
     """The PhysX build the simulator runs, or 'unknown'.
 
@@ -274,91 +268,8 @@ def _runtime_reference(mbenv) -> dict:
 
 
 def _perturbation_reference(protocol: dict, push) -> dict | None:
-    """The robust push as applied: step, kick magnitude, direction seed and horizon.
-
-    A robust protocol that declares no ``recovery_push`` applied no perturbation; that is
-    recorded as 'unknown' rather than left empty, so such a run cannot read as comparable to
-    a pushed one. Under spawn headings each direction is rotated into its env's spawn frame, so
-    every heading meets the same body-relative push; a yaw-0 protocol records no frame because
-    world and body are the same frame there.
-    """
-    if args_cli.mode != "robust":
-        return None
-    push_cfg = (protocol.get("robust") or {}).get("recovery_push") or {}
-    reference = {
-        "t": push_cfg.get("t", record.UNKNOWN),
-        "kick_mps": push_cfg.get("kick_mps", record.UNKNOWN),
-        "direction_seed": args_cli.seed,
-        "num_steps": int(push[0]) if push is not None else record.UNKNOWN,
-    }
-    if _spawn_headings(protocol):
-        reference["direction_frame"] = "spawn_body"
-    return reference
-
-
-def _prepare_env(protocol: dict) -> tuple[object, object, str, tuple[BytesIO, dict, dict], dict, dict]:
-    """Load the experiment and apply the evaluation protocol."""
-    from evaluation.experiment_eval import (
-        checkpoint_signature,
-        checkpoint_snapshot,
-        configurations,
-        height_scanner_prim_path,
-    )
-
-    env_cfg, agent_cfg, assets, config_check, experiment = configurations(
-        args_cli.experiment_files,
-        checkpoint=args_cli.checkpoint,
-        allow_drift=args_cli.allow_drift,
-    )
-    stream, binding = checkpoint_snapshot(args_cli.checkpoint, args_cli.checkpoint_sha256)
-    pinned_checkpoint = stream, binding, checkpoint_signature(stream, binding)
-
-    suite_factory = suites.SUITES[protocol["suite"]][1]
-    selected = getattr(args_cli, "terrains", None)  # resolved by main(); None = every column
-    num_cols = len(selected) if selected is not None else int(protocol["suite_layout"]["num_cols"])
-    if args_cli.envs_per_terrain is None:
-        args_cli.envs_per_terrain = int(protocol["suite_layout"]["envs_per_terrain"])
-
-    env_cfg.scene.terrain = suite_factory()
-    if selected is not None:
-        suites.select_terrains(env_cfg.scene.terrain, selected)
-    suites.bind_head_ground_to_terrain(env_cfg)
-    env_cfg.scene.num_envs = args_cli.envs_per_terrain * num_cols
-    env_cfg.episode_length_s = float(protocol["episode_length_s"])
-    env_cfg.seed = args_cli.seed
-    if env_cfg.curriculum is not None:
-        env_cfg.curriculum.terrain_levels = None  # fixed suite: no terrain roaming
-    if args_cli.device is not None:
-        env_cfg.sim.device = args_cli.device
-    apply_eval_mode(env_cfg, args_cli.mode)
-    # Spawn headings, given at the event layer: both the construction-time reset and every in-rollout
-    # auto-reset come through ``reset_base``, so the heading survives the auto-reset that a reset-after
-    # pose write would miss. Swapped after ``configurations`` above, which is where the drift check
-    # runs: events are not inference config, and the yaw grid is the protocol's, not the experiment's.
-    headings = _spawn_headings(protocol)
-    if headings:
-        if headings != args_cli.envs_per_terrain:
-            raise ValueError(f"headings={headings} must equal envs_per_terrain={args_cli.envs_per_terrain}")
-        from locomotion.events import require_yaw_invariant, reset_root_state_heading_grid
-
-        require_yaw_invariant(env_cfg.observations, agent_cfg.obs_groups.get("actor", []))
-        env_cfg.events.reset_base.func = reset_root_state_heading_grid
-        env_cfg.events.reset_base.params["headings"] = headings
-    from isaaclab.sensors import RayCasterCfg, patterns
-
-    # Evaluation-only ground clearance at the root XY. It stays outside the policy inputs.
-    env_cfg.scene.height_scanner = RayCasterCfg(
-        prim_path=height_scanner_prim_path(env_cfg, experiment),
-        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
-        ray_alignment="world", mesh_prim_paths=["/World/ground"],
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=(0.0, 0.0)),
-    )
-    # The suite as the harness built it, digestible before the simulator starts: the check that can
-    # refuse a wrong ground without paying for an app launch.
-    from evaluation import cfg_snapshot
-
-    suite_cfg_digest = cfg_snapshot.digest(cfg_snapshot.snapshot(env_cfg.scene.terrain))
-    return env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check
+    """The robust push as applied; the record is built in ``experiment_eval`` and shared with the video."""
+    return perturbation_reference(protocol, push, mode=args_cli.mode, seed=args_cli.seed)
 
 
 def _make_policy(wrapper, env, agent_cfg, rec: dict, pinned_checkpoint):
@@ -409,6 +320,7 @@ def _rollout(wrapper, mbenv, robot, policy, player, cmd_term, scanner, center_ra
         "clearance": [], "energy": [],
     }
     first_done = torch.full((mbenv.num_envs,), num_steps, dtype=torch.long, device=device)
+    first_done_terms: dict[int, list[str]] = {}
     start_pos = robot.data.root_pos_w.torch.clone()
     end_pos = robot.data.root_pos_w.torch.clone()
     obs = wrapper.get_observations()
@@ -462,6 +374,9 @@ def _rollout(wrapper, mbenv, robot, policy, player, cmd_term, scanner, center_ra
         if bool(newly_done.any()):
             env_ids = newly_done.nonzero(as_tuple=False).squeeze(-1)
             first_done[env_ids] = step
+            tm = mbenv.termination_manager
+            for e in env_ids.tolist():
+                first_done_terms[e] = [t for t in tm.active_terms if bool(tm.get_term(t)[e])]
             # the terminal frame itself, not a pre-step approximation (H1)
             end_pos[env_ids] = snap["root_pos_w"][env_ids]
 
@@ -471,11 +386,26 @@ def _rollout(wrapper, mbenv, robot, policy, player, cmd_term, scanner, center_ra
     return {
         "series": series,
         "first_done": first_done,
+        "first_done_terms": first_done_terms,
         "start_pos": start_pos,
         "end_pos": end_pos,
         "terminal_frames": captured_frames,
         "terrain_types": mbenv.scene.terrain.terrain_types.clone(),
     }
+
+
+def _per_env_records(first_done, terms: dict, spawn_yaw: list, num_steps: int) -> list[dict]:
+    """One row per env. ``failed`` shares the ``early_terminations`` criterion; ``first_done == num_steps`` is the never-terminated sentinel."""
+    return [
+        {
+            "env": e,
+            "spawn_yaw": spawn_yaw[e],
+            "first_done": int(first_done[e]),
+            "failed": int(first_done[e]) < num_steps - 1,
+            "terminations": terms.get(e, []),
+        }
+        for e in range(int(first_done.numel()))
+    ]
 
 
 def _segment_stats(seg: dict, lin_err, ang_err, succ, lin_vel_b, valid, step_axis) -> dict | None:
@@ -598,9 +528,14 @@ def _analyze(rollout: dict, protocol: dict, tilt_cos_min: float, clearance_min: 
                 row.update(lin_mae_mps=None, ang_mae_radps=None, missing_reason="no valid samples")
             rows.append(row)
         samples[name] = {"envs": int(subset.sum()), "segments": rows}
+    num_envs = int(first_done.numel())
+    yaws = spawn_yaws(protocol, num_envs, device)
+    spawn_yaw = yaws.tolist() if yaws is not None else [0.0] * num_envs
+    per_env = _per_env_records(first_done, rollout["first_done_terms"], spawn_yaw, num_steps)
     result["report_only"] = {
         "samples_by_terrain": samples,
         "early_terminations": int((first_done < num_steps - 1).sum()),
+        "per_env": per_env,
     }
     hits = torch.isfinite(clearance) & valid if clearance is not None else torch.zeros_like(valid)
     result["report_only"]["fall_clearance"] = {
@@ -685,7 +620,12 @@ def main():
     args_cli.terrains = None if terrain_names == list(all_names) else terrain_names
 
     source = experiment_source(args_cli.checkpoint, args_cli.experiment_files)
-    env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check = _prepare_env(protocol)
+    env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check = prepare_env(
+        protocol, files=args_cli.experiment_files, checkpoint=args_cli.checkpoint,
+        checkpoint_sha256=args_cli.checkpoint_sha256, allow_drift=args_cli.allow_drift,
+        mode=args_cli.mode, seed=args_cli.seed, device=args_cli.device,
+        terrains=args_cli.terrains, envs_per_terrain=args_cli.envs_per_terrain,
+    )
     source["config_check"] = config_check
     geometry_env = _geometry_env()
     # Step one of the suite lock: the cfg is the harness' own declaration, so a mismatch is
@@ -790,23 +730,8 @@ def main():
             raise ValueError(f"Suite fall metric needs an odd-ray grid pattern, got {num_rays} rays.")
         center_ray = num_rays // 2
 
-    push = None
-    if args_cli.mode == "robust" and "recovery_push" in protocol.get("robust", {}):
-        push_cfg = protocol["robust"]["recovery_push"]
-        headings = _spawn_headings(protocol)
-        if headings:
-            from locomotion.events import grid_yaw
-
-            # the direction is world-frame by construction; under spawn headings it is rotated into
-            # each env's spawn frame, or eight headings would meet eight different body-relative pushes
-            spawn_yaw = grid_yaw(torch.arange(mbenv.num_envs, device=device), headings)
-        else:
-            spawn_yaw = None
-        push = (
-            int(round(float(push_cfg["t"]) / step_dt)),
-            float(push_cfg["kick_mps"]),
-            recovery_mod.make_kick_directions(mbenv.num_envs, args_cli.seed, device, spawn_yaw),
-        )
+    push = recovery_push(protocol, mode=args_cli.mode, seed=args_cli.seed, num_envs=mbenv.num_envs,
+                         device=device, step_dt=step_dt)
 
     # the rest of the conditions: the timeline handed to the player and the windows the
     # metrics cut from it, the thresholds, and (robust) the push as applied. `mbenv.cfg`

@@ -188,6 +188,128 @@ def configurations(files: tuple[Path, dict], *, play: bool = False,
     return env_cfg, runner_cfg, assets, config_check, experiment
 
 
+def spawn_headings(protocol: dict) -> int:
+    """Headings per column the protocol declares, 0 when every env spawns at yaw 0."""
+    return int((protocol.get("suite_layout") or {}).get("headings") or 0)
+
+
+def spawn_yaws(protocol: dict, num_envs: int, device: str):
+    """Per-env spawn yaw [rad] as a tensor, or None when the protocol spawns every env at yaw 0."""
+    headings = spawn_headings(protocol)
+    if not headings:
+        return None
+    import torch
+    from locomotion.events import grid_yaw
+
+    return grid_yaw(torch.arange(num_envs, device=device), headings)
+
+
+def recovery_push(protocol: dict, *, mode: str, seed: int, num_envs: int, device: str, step_dt: float):
+    """The robust recovery push as ``(step, kick_mps, directions)``; None in nominal or when undeclared.
+
+    The direction is world-frame by construction; under spawn headings it is rotated into each env's
+    spawn frame, or eight headings would meet eight different body-relative pushes.
+    """
+    if mode != "robust" or "recovery_push" not in protocol.get("robust", {}):
+        return None
+    from evaluation.components import recovery
+
+    cfg = protocol["robust"]["recovery_push"]
+    directions = recovery.make_kick_directions(num_envs, seed, device, spawn_yaws(protocol, num_envs, device))
+    return int(round(float(cfg["t"]) / step_dt)), float(cfg["kick_mps"]), directions
+
+
+def perturbation_reference(protocol: dict, push, *, mode: str, seed: int) -> dict | None:
+    """The robust push as applied: step, kick magnitude, direction seed and horizon.
+
+    A robust protocol that declares no ``recovery_push`` applied no perturbation; that is recorded as
+    'unknown' rather than left empty, so such a run cannot read as comparable to a pushed one. Under
+    spawn headings each direction is rotated into its env's spawn frame; a yaw-0 protocol records no
+    frame because world and body are the same frame there. ``eval.json`` and ``matrix.json`` both
+    take this record, so the two cannot drift apart.
+    """
+    if mode != "robust":
+        return None
+    from evaluation import record
+
+    push_cfg = (protocol.get("robust") or {}).get("recovery_push") or {}
+    reference = {
+        "t": push_cfg.get("t", record.UNKNOWN),
+        "kick_mps": push_cfg.get("kick_mps", record.UNKNOWN),
+        "direction_seed": seed,
+        "num_steps": int(push[0]) if push is not None else record.UNKNOWN,
+    }
+    if spawn_headings(protocol):
+        reference["direction_frame"] = "spawn_body"
+    return reference
+
+
+def prepare_env(protocol: dict, *, files, checkpoint: Path, checkpoint_sha256: str | None, allow_drift: bool,
+                mode: str, seed: int, device: str | None = None, terrains: list[str] | None = None,
+                envs_per_terrain: int | None = None):
+    """Load the experiment and apply the evaluation protocol.
+
+    Shared by ``eval.py`` and the video recorder so both build the same env. ``terrains`` is the
+    resolved column selection (None = every column). Suite and Kit-dependent imports stay inside the
+    function: this module is imported before the app launches.
+
+    Returns:
+        ``(env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check)``.
+    """
+    from evaluation import cfg_snapshot, suites
+    from evaluation.components.dr_controller import apply_eval_mode
+
+    env_cfg, agent_cfg, assets, config_check, experiment = configurations(
+        files, checkpoint=checkpoint, allow_drift=allow_drift,
+    )
+    stream, binding = checkpoint_snapshot(checkpoint, checkpoint_sha256)
+    pinned_checkpoint = stream, binding, checkpoint_signature(stream, binding)
+
+    suite_factory = suites.SUITES[protocol["suite"]][1]
+    num_cols = len(terrains) if terrains is not None else int(protocol["suite_layout"]["num_cols"])
+    if envs_per_terrain is None:
+        envs_per_terrain = int(protocol["suite_layout"]["envs_per_terrain"])
+
+    env_cfg.scene.terrain = suite_factory()
+    if terrains is not None:
+        suites.select_terrains(env_cfg.scene.terrain, terrains)
+    suites.bind_head_ground_to_terrain(env_cfg)
+    env_cfg.scene.num_envs = envs_per_terrain * num_cols
+    env_cfg.episode_length_s = float(protocol["episode_length_s"])
+    env_cfg.seed = seed
+    if env_cfg.curriculum is not None:
+        env_cfg.curriculum.terrain_levels = None  # fixed suite: no terrain roaming
+    if device is not None:
+        env_cfg.sim.device = device
+    apply_eval_mode(env_cfg, mode)
+    # Spawn headings, given at the event layer: both the construction-time reset and every in-rollout
+    # auto-reset come through ``reset_base``, so the heading survives the auto-reset that a reset-after
+    # pose write would miss. Swapped after ``configurations`` above, which is where the drift check
+    # runs: events are not inference config, and the yaw grid is the protocol's, not the experiment's.
+    headings = spawn_headings(protocol)
+    if headings:
+        if headings != envs_per_terrain:
+            raise ValueError(f"headings={headings} must equal envs_per_terrain={envs_per_terrain}")
+        from locomotion.events import require_yaw_invariant, reset_root_state_heading_grid
+
+        require_yaw_invariant(env_cfg.observations, agent_cfg.obs_groups.get("actor", []))
+        env_cfg.events.reset_base.func = reset_root_state_heading_grid
+        env_cfg.events.reset_base.params["headings"] = headings
+    from isaaclab.sensors import RayCasterCfg, patterns
+
+    # Evaluation-only ground clearance at the root XY. It stays outside the policy inputs.
+    env_cfg.scene.height_scanner = RayCasterCfg(
+        prim_path=height_scanner_prim_path(env_cfg, experiment),
+        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+        ray_alignment="world", mesh_prim_paths=["/World/ground"],
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=(0.0, 0.0)),
+    )
+    # The suite as the harness built it, digestible before the simulator starts: the check that can
+    # refuse a wrong ground without paying for an app launch.
+    suite_cfg_digest = cfg_snapshot.digest(cfg_snapshot.snapshot(env_cfg.scene.terrain))
+    return env_cfg, agent_cfg, suite_cfg_digest, pinned_checkpoint, assets, config_check
+
+
 def checkpoint_snapshot(checkpoint: Path, expected_sha256: str | None = None) -> tuple[BytesIO, dict]:
     """Pin the exact bytes used for signature checks and inference in this process."""
     with checkpoint.open("rb") as handle:

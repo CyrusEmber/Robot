@@ -195,102 +195,37 @@ def test_protocol_v3_differs_from_v2_only_where_it_says() -> None:
     assert moved == ["name", "suite", "version"], f"v3 must move only what it documents: {moved}"
 
 
-def test_video_matrix_gears_resolve_against_the_suite() -> None:
-    """The video matrix picks its ground off this same suite, so its gears are pinned here.
+def test_video_matrix_views_and_follow() -> None:
+    """The video recorder's camera table, its retired options, and its import hygiene.
 
-    ``evaluation/video_matrix.py`` shoots a clip per speed x terrain cell. Its terrain gears
-    are the suite's column names, and one gear must narrow the frozen generator to *that one*
-    column without editing the frozen definition in place -- a mutation would silently leave the
-    next gear with fewer columns, and every later clip would face the wrong ground.
-
-    The rest is the part that decides *what* gets shot: which strings are gears and which are
-    typos, out-of-box speeds being labelled rather than refused, the chase-camera offsets riding
-    the robot's spawn frame, and the module importing no simulator at its top level (P003: a heavy
-    import before ``AppLauncher`` poisons Kit's USD stack for the whole run -- importing this
-    module through ``suites`` is what that rule is about).
+    ``evaluation/video_matrix.py`` replays the protocol with three cameras. Pinned here: the three
+    views and nothing else, the constant-speed options gone (argparse must refuse them, not
+    ignore them), the chase-camera offsets riding the robot's spawn frame, and the module
+    importing no simulator at its top level (P003: a heavy import before ``AppLauncher`` poisons
+    Kit's USD stack for the whole run).
     """
     from evaluation import video_matrix
-    from unittest.mock import patch
-    import tempfile
+    import pytest
 
-    # Exercise the recording scheduler, including the camera passed to each rollout.
-    # A nine-cell declaration alone would miss recording the same view nine times.
-    args = video_matrix.build_parser().parse_args(["--checkpoint", "policy.pt"])
-    assert args.speeds == "0.5,1.5,3" and args.seconds == 10.0
-    args.dry_run = False
-    args.task = "lizard2/flat_v7"
-    args.experiment_source = {}
-    recorded = []
-
-    def shoot(cell, shot_args):
-        recorded.append((cell["speed"], tuple(shot_args.eye), str(shot_args.out_dir)))
-        return {"speed_mps": cell["speed"], "terrain": cell["terrain"],
-                "clip": str(shot_args.out_dir / f"{cell['speed']:g}mps_plane.mp4")}
-
-    with tempfile.TemporaryDirectory() as directory, \
-            patch.object(video_matrix, "record_cell", side_effect=shoot), \
-            patch.object(video_matrix, "compose_grids", return_value=["overview.mp4"]) as compose:
-        args.out_dir = pathlib.Path(directory)
-        output = video_matrix.run(args)
-        assert json.loads((args.out_dir / "matrix.json").read_text())["cells"] == output["cells"]
-    assert len(recorded) == len(output["cells"]) == 9
-    assert {eye for _, eye, _ in recorded} == {(0.0, -5.0, 1.4), (5.0, 0.0, 1.6), (-4.0, -3.0, 2.2)}
-    assert len({path for _, _, path in recorded}) == 3
-    assert output["grids"] == ["overview.mp4"] and compose.call_count == 1
-    assert [shot["view"] for shot in output["cells"]] == ["side", "front", "rear_oblique"] * 3
-
-    # Explicit legacy camera coordinates remain a single custom view, at the old clip paths.
-    custom = video_matrix.build_parser().parse_args(["--eye", "1", "2", "3", "--speeds", "2"])
-    custom.dry_run = True
-    custom.task = "lizard2/flat_v7"
-    custom.experiment_source = {}
-    assert video_matrix.run(custom)["cells"] == [{"speed": 2.0, "terrain": "plane", "view": "custom"}]
+    parser = video_matrix.build_parser()
+    args = parser.parse_args(["--checkpoint", "policy.pt"])
+    assert video_matrix.selected_views(args) == {
+        "side": (0.0, -5.0, 1.4), "front": (5.0, 0.0, 1.6), "rear_oblique": (-4.0, -3.0, 2.2)}
+    args.views = "front"
+    assert list(video_matrix.selected_views(args)) == ["front"]
+    for bad in ("custom", "side,side", " , "):
+        args.views = bad
+        with pytest.raises(SystemExit):
+            video_matrix.selected_views(args)
+    for removed in ("--speeds", "--seconds", "--eye", "--lookat", "--follow", "--num_envs"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([removed, "1"])
 
     # a heavy module bound at module level is the regression; the import itself is the symptom
     for name, value in vars(video_matrix).items():
         root = getattr(value, "__name__", "").split(".")[0]
         assert root not in ("torch", "isaaclab", "gymnasium", "rsl_rl", "imageio"), \
             f"video_matrix imported {name} at module level, before Kit is up"
-
-    assert video_matrix.parse_speeds("1.5,3") == [1.5, 3.0]
-    assert video_matrix.parse_speeds("0.5") == [0.5], "a below-the-box gear is a diagnostic, not a typo"
-    for bad, why in (("fast", "takes comma-separated numbers"), ("nan", "NaN"), (" , ", "empty")):
-        try:
-            video_matrix.parse_speeds(bad)
-        except SystemExit as exc:
-            assert why in str(exc), (bad, str(exc))
-        else:
-            raise AssertionError(f"parse_speeds({bad!r}) was accepted")
-
-    assert video_matrix.parse_terrains("plane") == ["plane"]
-    assert video_matrix.parse_terrains(",".join(["plane", *suites.LIZARD_SUITE_V3_NAMES]))[1:] == \
-        suites.LIZARD_SUITE_V3_NAMES, "every frozen column must be reachable as a terrain gear"
-    try:
-        video_matrix.parse_terrains("plane,tilted")
-    except SystemExit as exc:
-        assert "tilted" in str(exc) and "slope_10deg" in str(exc), str(exc)
-    else:
-        raise AssertionError("an unknown terrain gear was accepted")
-
-    frozen_before = dict(suites._LIZARD_SUITE_V3_GENERATOR.sub_terrains)
-    board = video_matrix.gear_terrain("rough_b", None)
-    assert list(board.terrain_generator.sub_terrains) == ["rough_b"], board.terrain_generator.sub_terrains
-    assert (board.terrain_generator.num_rows, board.terrain_generator.num_cols) == (1, 1)
-    assert board.terrain_generator.seed == suites.SUITE_SEED, "a gear must be the seeded board"
-    assert dict(suites._LIZARD_SUITE_V3_GENERATOR.sub_terrains) == frozen_before, \
-        "narrowing a gear edited the frozen suite in place: the next gear would get fewer columns"
-    plane = object()
-    assert video_matrix.gear_terrain("plane", plane) is plane, \
-        "plane must be the recipe's own ground, not the suite's flat column"
-
-    box = [1.0, 3.0]
-    assert video_matrix.in_recipe_box(1.0, box) and video_matrix.in_recipe_box(3.0, box)
-    assert not video_matrix.in_recipe_box(0.5, box), "an out-of-box gear must read as out of box"
-
-    assert video_matrix.cells([1.5, 3.0], ["plane", "rough_b"]) == [
-        {"speed": 1.5, "terrain": "plane"}, {"speed": 1.5, "terrain": "rough_b"},
-        {"speed": 3.0, "terrain": "plane"}, {"speed": 3.0, "terrain": "rough_b"},
-    ], "speeds outer, every combination once: the manifest order is the shooting order"
 
     eye, aim = video_matrix.follow_view((10.0, -2.0, 0.5), 0.0, (-4.0, -3.0, 2.2), (1.5, 0.0, 0.3))
     assert eye == (6.0, -5.0, 2.7) and aim == (11.5, -2.0, 0.8), (eye, aim)
@@ -375,42 +310,8 @@ video_matrix.main()
                 assert not (run_dir / "close_called").exists(), mode
 
 
-def test_video_matrix_resolves_dynamic_sensor_presets() -> None:
-    """The standalone v7 head sensor must bind its floor collider for every terrain gear."""
-    from unittest.mock import patch
-
-    import isaaclab.envs as isaac_envs
-    from evaluation import video_matrix
-    from experiments.lizard2 import flat_v7
-
-    class CheckedBeforeSimulation(Exception):
-        pass
-
-    for gear, suffix in (("plane", "/terrain/GroundPlane/CollisionPlane"), ("rough_b", "/terrain/mesh")):
-        def check_config(*, cfg, **kwargs):
-            sensor = cfg.scene.head_ground_contact
-            floor = cfg.scene.terrain.prim_path + suffix
-            assert sensor.prim_path == "{ENV_REGEX_NS}/Robot/Geometry/neck_pitch"
-            assert sensor.filter_prim_paths_expr == [floor]
-            assert cfg.terminations.head_ground_contact.params["floor_prim_path"] == floor
-            assert cfg.terminations.head_ground_contact.params["dwell_s"] == 0.5
-            raise CheckedBeforeSimulation
-
-        args = video_matrix.build_parser().parse_args([])
-        args.base_env_cfg = flat_v7.make_env_cfg(play=True)
-        args.base_runner_cfg = flat_v7.make_runner_cfg()
-        with patch.object(isaac_envs, "ManagerBasedRLEnv", side_effect=check_config):
-            try:
-                video_matrix.record_cell({"speed": 1.5, "terrain": gear}, args)
-            except CheckedBeforeSimulation:
-                pass
-            else:
-                raise AssertionError("record_cell did not construct the requested environment")
-
-
 def test_eval_resolves_dynamic_sensor_presets() -> None:
     import argparse
-    import ast
     from io import BytesIO
     from unittest.mock import patch
 
@@ -420,28 +321,23 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
     import yaml
 
     from evaluation import experiment_eval, suites
-    from evaluation.components.dr_controller import apply_eval_mode
     from experiments.lizard2 import flat_v7
     from locomotion.events import reset_root_state_heading_grid
 
-    source = (_REPO / "evaluation" / "eval.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    fns = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-           and node.name in ("_spawn_headings", "_prepare_env")]
-    assert len(fns) == 2, "the eval functions under test must both exist in eval.py"
     exp_path = _REPO / "experiments" / "lizard2" / "flat_v7.py"
-    args = argparse.Namespace(
-        checkpoint=_REPO / "unused.pt", checkpoint_sha256=None,
-        experiment_files=(exp_path, {}), exp=exp_path, allow_drift=False,
-        envs_per_terrain=None, seed=123, device=None, mode="nominal", terrains=None,
-    )
-    namespace = {"BytesIO": BytesIO, "args_cli": args, "suites": suites, "apply_eval_mode": apply_eval_mode}
-    exec(compile(ast.Module(body=fns, type_ignores=[]), "eval.py", "exec"), namespace)
+    args = argparse.Namespace(envs_per_terrain=None, terrains=None)
+
+    def build(protocol: dict, envs_per_terrain: int | None):
+        return experiment_eval.prepare_env(
+            protocol, files=(exp_path, {}), checkpoint=_REPO / "unused.pt", checkpoint_sha256=None,
+            allow_drift=False, mode="nominal", seed=123, terrains=args.terrains,
+            envs_per_terrain=envs_per_terrain,
+        )
+
     protocols = _REPO / "evaluation" / "protocols"
 
     def prepare(name: str, envs_per_terrain: int | None = None):
         protocol = yaml.safe_load((protocols / f"{name}.yaml").read_text(encoding="utf-8"))
-        args.envs_per_terrain = envs_per_terrain
         with patch.object(
             experiment_eval, "configurations",
             return_value=(flat_v7.make_env_cfg(), flat_v7.make_runner_cfg(), {}, {"status": "unavailable"},
@@ -452,7 +348,7 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
         ), patch.object(
             experiment_eval, "checkpoint_signature", return_value={},
         ):
-            return namespace["_prepare_env"](protocol)[0]
+            return build(protocol, envs_per_terrain)[0]
 
     env_cfg = prepare("locomotion_eval_v3")
     assert isinstance(env_cfg.scene.head_ground_contact, SensorBaseCfg)
@@ -486,7 +382,6 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
     args.terrains = None
     with pytest.raises(ValueError, match="headings=8 must equal envs_per_terrain=4"):
         prepare("locomotion_eval_v5", envs_per_terrain=4)
-    args.envs_per_terrain = None
     yawful = flat_v7.make_env_cfg()
     yawful.observations.policy.base_lin_vel.func = mdp.root_quat_w
     with patch.object(
@@ -499,8 +394,7 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
         experiment_eval, "checkpoint_signature", return_value={},
     ):
         with pytest.raises(ValueError, match="term 'base_lin_vel' is 'root_quat_w'"):
-            namespace["_prepare_env"](yaml.safe_load((protocols / "locomotion_eval_v5.yaml").read_text(
-                encoding="utf-8")))[0]
+            build(yaml.safe_load((protocols / "locomotion_eval_v5.yaml").read_text(encoding="utf-8")), None)
 
 
 def _main() -> None:

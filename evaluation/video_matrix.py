@@ -2,38 +2,24 @@
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
-"""Record speed x terrain x view clips and assemble labelled comparison grids.
+"""Replay an evaluation protocol on video: three camera views per replay, plus the first failure.
 
-The default is a nine-panel video: rows are target speeds 0.5, 1.5, 3 m/s, columns are
-side, front, rear-oblique views, with ten seconds per clip. Individual clips are retained.
-``--speeds`` and ``--terrains`` still select arbitrary gears; each terrain gets its own grid,
-with at most three speeds per page. Explicit ``--eye`` retains the single custom-camera path.
+The env is built the way ``eval.py`` builds it (``experiment_eval.prepare_env``: same protocol,
+mode, seed, terrain columns, spawn headings), and the protocol's whole command timeline is played,
+turning segments included; ``--mode robust`` adds the protocol's recovery push. Each terrain column
+is one replay: three cameras (side, front, rear_oblique) follow that column's first env for the
+full episode, every other env is hidden, and the cameras are read with one app update per step.
+
+Given ``--eval-json`` (the ``eval.json`` of the same protocol, mode and seed), the first failed env in
+``report_only.per_env`` (smallest ``first_done``, lowest index on a tie) gets one more replay. It
+stops after the frame of step ``first_done - 1``: the step ``first_done`` is the auto-reset respawn
+and is never rendered, so the clip has ``first_done`` frames. A replay whose first_done differs from
+``eval.json`` is kept and marked ``not_reproduced``. Only terminated envs are recorded; a
+never-recovered env that did not terminate is not. Without ``--eval-json`` no failure clip is shot.
 
 This is a camera, not a judge. It writes mp4 plus the conditions each clip was shot under, and
 **no verdict**: the frozen protocols under ``protocols/`` keep their meaning because nothing here
-scores anything, and writing a number into ``results/<protocol>/`` from a cell whose command the
-recipe never samples would be a measurement claim the protocol cannot back. A cell whose speed
-sits outside the recipe's command box is recorded as ``in_recipe_box: false`` so a watched clip is
-never mistaken for in-distribution evidence.
-
-Gears are free: ``--speeds 1.5,3`` x ``--terrains plane,slope_10deg,rough_b`` is six cells. The
-terrain gears are the names of the frozen suite (``suites.LIZARD_SUITE_V3_NAMES``) plus ``plane``
-for the recipe's own ground; a suite gear is built as a single-column board with that one
-sub-terrain, generated the way the metrics generate it (``suites.pin_ground``), so every clip of
-a gear faces the ground the metrics stood on.
-
-The command is injected every step (the same mechanism ``eval.py`` uses) and the term is frozen
-first, otherwise the framework resamples it and the clip is not the speed that was asked for.
-
-The camera follows the robot (``--follow``, on by default): ``eye``/``lookat`` are offsets from the
-robot root, rotated into its spawn frame. This is not free -- the Kit capture parks its camera on
-its first frame and never moves it again, so the follow is one camera-prim update per step, and it
-is what makes longer clips worth shooting at all.
-
-Clip length is the caller's call, and on suite gears it is the thing to think about: a suite board
-is one 16 m column on a 30 m flat border, so the graded patch is crossed in a few seconds and the
-rest of the clip is the robot on flat ground. ``--seconds`` defaults to 10, which is 30 m at
-3 m/s and stays on the board.
+scores anything.
 """
 
 from __future__ import annotations
@@ -44,149 +30,29 @@ import json
 import math
 import os
 import pathlib
-import subprocess
 import sys
 import traceback
 
 _REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO))
 
-PLANE = "plane"
 DEFAULT_OUT_DIR = pathlib.Path(__file__).resolve().parent / "videos"
-#: Chase-camera offsets from the robot root [m], in the robot's spawn frame (+x = ahead). The
-#: recorded camera does not follow on its own -- the Kit capture parks ``/OmniverseKit_Persp`` at
-#: ``eye``/``lookat`` on its first frame and never moves it again -- so the follow is done here,
-#: one prim update per step, and these offsets are what stays fixed while the robot moves.
-DEFAULT_EYE = (-4.0, -3.0, 2.2)
-DEFAULT_LOOKAT = (1.5, 0.0, 0.3)
-#: The recorder's camera (``video_recorder_cfg``: "the ``/OmniverseKit_Persp`` camera via
-#: ``omni.replicator.core``"); read off the live capture when it exposes one, so a recorder that
-#: ever captures elsewhere is followed correctly rather than silently not followed.
-DEFAULT_CAMERA_PRIM = "/OmniverseKit_Persp"
+#: Chase-camera offsets from the robot root [m], in the robot's spawn frame (+x = ahead). Each
+#: view is one camera prim that ``replay`` re-aims every step, so these offsets stay fixed while
+#: the robot moves. To change a camera position, edit this table.
 DEFAULT_VIEWS = {
     "side": (0.0, -5.0, 1.4),
     "front": (5.0, 0.0, 1.6),
-    "rear_oblique": DEFAULT_EYE,
+    "rear_oblique": (-4.0, -3.0, 2.2),
 }
 
 
 def selected_views(args) -> dict:
-    """Return camera offsets, retaining explicit legacy single-camera coordinates [m]."""
-    if args.eye is not None:
-        return {"custom": tuple(args.eye)}
+    """Return the camera offsets [m] named by ``--views``."""
     names = [name.strip() for name in args.views.split(",") if name.strip()]
     if not names or len(set(names)) != len(names) or any(name not in DEFAULT_VIEWS for name in names):
         raise SystemExit(f"--views takes unique names from {','.join(DEFAULT_VIEWS)}")
     return {name: DEFAULT_VIEWS[name] for name in names}
-
-
-def compose_grids(shots: list[dict], args) -> list[str]:
-    """Assemble clips by terrain, target speed (rows), and view (columns)."""
-    import imageio_ffmpeg
-
-    # Use the existing imageio encoder; no system ffmpeg installation is required.
-    encoder = imageio_ffmpeg.get_ffmpeg_exe()
-    # Windows FFmpeg has no system fontconfig database; point at the installed font.
-    font = pathlib.Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf"
-    font_option = ""
-    if sys.platform == "win32" and font.is_file():
-        font_name = font.as_posix().replace(":", r"\:")
-        font_option = f"fontfile='{font_name}':"
-    views = list(selected_views(args))
-    speeds = list(dict.fromkeys(shot["speed_mps"] for shot in shots))
-    outputs = []
-    for terrain in dict.fromkeys(shot["terrain"] for shot in shots):
-        for page, start in enumerate(range(0, len(speeds), 3), 1):
-            page_speeds = speeds[start:start + 3]
-            ordered = [next(shot for shot in shots if shot["terrain"] == terrain
-                            and shot["speed_mps"] == speed and shot["view"] == view)
-                       for speed in page_speeds for view in views]
-            inputs, filters = [], []
-            for index, shot in enumerate(ordered):
-                inputs.extend(["-threads", "1", "-i", shot["clip"]])
-                label = f"target {shot['speed_mps']:g} m/s | {shot['view']} | {terrain}"
-                # Values here come from validated gears, never arbitrary CLI text.
-                filters.append(
-                    f"[{index}:v]fps=25,scale=640:360,setsar=1,"
-                    f"drawtext={font_option}text='{label}':fontcolor=white:fontsize=20:"
-                    f"box=1:boxcolor=black@0.65:x=10:y=10[v{index}]"
-                )
-            if len(ordered) == 1:
-                filters.append("[v0]null[out]")
-            else:
-                layout = "|".join(f"{col * 640}_{row * 360}"
-                                  for row in range(len(page_speeds)) for col in range(len(views)))
-                filters.append("".join(f"[v{i}]" for i in range(len(ordered)))
-                               + f"xstack=inputs={len(ordered)}:layout={layout}:shortest=1[out]")
-            suffix = f"_{page}" if len(speeds) > 3 else ""
-            output = pathlib.Path(args.out_dir) / f"{terrain}_overview{suffix}.mp4"
-            subprocess.run(
-                [encoder, "-y", "-hide_banner", "-loglevel", "error", "-filter_complex_threads", "2",
-                 *inputs, "-filter_complex", ";".join(filters), "-map", "[out]", "-an",
-                 "-c:v", "libx264", "-crf", "20", "-preset", "fast", "-threads", "4",
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)], check=True,
-            )
-            if not output.is_file() or output.stat().st_size == 0:
-                raise RuntimeError(f"no comparison grid was written to {output}")
-            outputs.append(str(output))
-    return outputs
-
-
-def parse_speeds(text: str) -> list[float]:
-    """``"1.5,3"`` -> ``[1.5, 3.0]``; empty or NaN is a typo, not a gear."""
-    gears = []
-    for token in text.split(","):
-        token = token.strip()
-        if token:
-            try:
-                value = float(token)
-            except ValueError:
-                raise SystemExit(f"--speeds takes comma-separated numbers, got {token!r}") from None
-            if value != value:
-                raise SystemExit("--speeds does not take NaN")
-            gears.append(value)
-    if not gears:
-        raise SystemExit("--speeds is empty")
-    return gears
-
-
-def parse_terrains(text: str) -> list[str]:
-    """``"plane,rough_b"`` -> validated names, unknown gear refused with the whole menu."""
-    from evaluation import suites
-
-    allowed = [PLANE, *suites.LIZARD_SUITE_V3_NAMES]
-    gears = []
-    for token in text.split(","):
-        token = token.strip()
-        if not token:
-            continue
-        if token not in allowed:
-            raise SystemExit(f"unknown terrain gear {token!r}; suite gears are {allowed}")
-        gears.append(token)
-    if not gears:
-        raise SystemExit("--terrains is empty")
-    return gears
-
-
-def gear_terrain(gear: str, recipe_terrain):
-    """The ``TerrainImporterCfg`` for one gear: the recipe's own ground, or one suite column."""
-    if gear == PLANE:
-        return recipe_terrain
-    from evaluation import suites
-
-    board = suites.select_terrains(suites.lizard_suite_v3(), [gear])
-    board.terrain_generator.num_rows = 1
-    return board
-
-
-def in_recipe_box(speed: float, box: list[float]) -> bool:
-    """Whether the recipe's own command term would ever issue ``speed``."""
-    return box[0] - 1e-6 <= speed <= box[1] + 1e-6
-
-
-def cells(speeds: list[float], terrains: list[str]) -> list[dict]:
-    """The matrix, as data: one dict per clip to shoot."""
-    return [{"speed": s, "terrain": t} for s in speeds for t in terrains]
 
 
 def follow_view(root, yaw: float, eye_off, lookat_off) -> tuple[tuple, tuple]:
@@ -205,152 +71,177 @@ def follow_view(root, yaw: float, eye_off, lookat_off) -> tuple[tuple, tuple]:
     return place(eye_off), place(lookat_off)
 
 
-def record_cell(cell: dict, args) -> dict:
-    """Shoot one clip and return its conditions. Kit must already be up."""
+def replay(args, protocol: dict, selection, views: dict, *, stem: str, column: int | None = None,
+           env: int | None = None, frames: int | None = None) -> list[dict]:
+    """One protocol replay, one clip per view; Kit must already be up.
+
+    The env is built the way ``eval.py`` builds it (``prepare_env``, same seed, same order), every
+    other env is hidden, and the cameras are read with one app update per step. ``column`` follows
+    that column's first env for the whole episode. ``env`` follows that env and renders ``frames``
+    frames (steps 0 to ``frames - 1``); the step ``frames`` is advanced once more, unrendered, only
+    to check that the env terminates there -- its picture would be the auto-reset respawn.
+    """
     import imageio
+    import omni.usd
     import torch
+    from pxr import UsdGeom
 
     from evaluation import suites
+    from evaluation.components import recovery as recovery_mod
     from evaluation.components.command_player import CommandPlayer
-    from evaluation.components.dr_controller import apply_eval_mode
-
-    from evaluation.experiment_eval import check_signature
+    from evaluation.components.multi_camera import MultiCameraCapture
+    from evaluation.experiment_eval import (
+        check_signature, perturbation_reference, prepare_env, recovery_push, spawn_yaws,
+    )
     from locomotion.env import load_policy, make_env, wrap_env
     from locomotion.run import interface_signature
 
-    cfg = args.base_env_cfg.copy()
-    agent_cfg = args.base_runner_cfg.copy()
-    speed = cell["speed"]
-    command_box = [float(v) for v in cfg.commands.base_velocity.ranges.lin_vel_x]
-
-    cfg.scene.terrain = gear_terrain(cell["terrain"], cfg.scene.terrain)
-    suites.bind_head_ground_to_terrain(cfg)
-    if cell["terrain"] != PLANE:
-        suites.pin_ground("lizard_suite_v3")
-    if cfg.curriculum is not None:
-        cfg.curriculum.terrain_levels = None
-    cfg.scene.num_envs = args.num_envs
-    cfg.seed = args.seed
-    cfg.episode_length_s = args.seconds
-    apply_eval_mode(cfg, "nominal")
-    if not args.follow:
-        # Fixed camera: eye/lookat are absolute world points, and the shot is over as soon as the
-        # robot leaves the frame -- which at 3 m/s is a few seconds.
-        cfg.viewer.eye = tuple(args.eye)
-        cfg.viewer.lookat = tuple(args.lookat)
-
-    env = make_env(cfg, render_mode="rgb_array")
-    wrapper = None
-    clip = pathlib.Path(args.out_dir) / f"{speed:g}mps_{cell['terrain']}.mp4"
+    env_cfg, agent_cfg, _, (stream, binding, expected), _, config_check = prepare_env(
+        protocol, files=args.experiment_files, checkpoint=pathlib.Path(args.checkpoint).resolve(),
+        checkpoint_sha256=args.checkpoint_sha256, allow_drift=args.allow_drift, mode=args.mode,
+        seed=args.seed, device=args.sim_device, terrains=selection)
+    args.experiment_source["config_check"] = config_check
+    suites.pin_ground(protocol["suite"])
+    gym_env = make_env(env_cfg)
+    wrapper = wrap_env(gym_env, agent_cfg)
     try:
-        wrapper = wrap_env(env, agent_cfg)
-        live = env.unwrapped
-        check_signature(args.expected_signature, interface_signature(live))
-        steps = round(args.seconds / live.step_dt)
+        live = gym_env.unwrapped
+        check_signature(expected, interface_signature(live))
+        agent_cfg.seed = args.seed
+        policy = load_policy(wrapper, agent_cfg, stream, live.device)
+        step_dt = live.step_dt
+        num_steps = int(round(float(protocol["episode_length_s"]) / step_dt))
+        player = CommandPlayer(protocol["command_timeline"], live.num_envs, live.device)
         cmd_term = live.command_manager.get_term("base_velocity")
-        player = CommandPlayer([{"t": 0.0, "vx": speed}], live.num_envs, live.device)
         robot = live.scene["robot"]
-        start = robot.data.root_pos_w.torch.clone()
+        termination = live.termination_manager
 
-        policy = load_policy(wrapper, agent_cfg, args.checkpoint_stream, live.device)
-        checkpoint = args.checkpoint_binding
+        yaws = spawn_yaws(protocol, live.num_envs, live.device)
+        if yaws is None:
+            yaws = torch.zeros(live.num_envs, device=live.device)
+        push = recovery_push(protocol, mode=args.mode, seed=args.seed, num_envs=live.num_envs,
+                             device=live.device, step_dt=step_dt)
+        # the same record eval.json carries as conditions.perturbation
+        perturbation = perturbation_reference(protocol, push, mode=args.mode, seed=args.seed)
+        target = env if env is not None else int((live.scene.terrain.terrain_types == column).nonzero()[0])
+        yaw = float(yaws[target])
 
-        obs = wrapper.get_observations()
-        written = 0
-        # The robot's spawn heading, read once: the policy may turn, and the final pose may already
-        # be a respawn (episode length == clip length, so the last step times out and auto-resets).
-        # Distance read only after the last step would report that respawn as ~0 m of travel.
-        from isaaclab.utils.math import euler_xyz_from_quat
-        yaw = float(euler_xyz_from_quat(robot.data.root_quat_w.torch)[2][0])
-        peak_forward = 0.0
-        resets = 0
-        first_reset_s = None
-        move_camera = None
-        camera_prim = DEFAULT_CAMERA_PRIM
-        if args.follow:
-            from isaaclab_physx.renderers.kit_viewport_utils import set_kit_renderer_camera_view
+        stage = omni.usd.get_context().get_stage()
+        for other in range(live.num_envs):
+            if other != target:
+                UsdGeom.Imageable(stage.GetPrimAtPath(f"/World/envs/env_{other}")).MakeInvisible()
+        cams = MultiCameraCapture(list(views))
+        out = pathlib.Path(args.out_dir)
+        clips = [out / f"{stem}_{view}.mp4" for view in views]
+        writers = [imageio.get_writer(clip, fps=round(1.0 / step_dt)) for clip in clips]
+        state = {"obs": wrapper.get_observations(), "done": None, "terms": []}
 
-            move_camera = set_kit_renderer_camera_view
-            capture = getattr(live.video_recorder, "_capture", None)
-            camera_prim = getattr(getattr(capture, "cfg", None), "camera_prim_path", DEFAULT_CAMERA_PRIM)
-        clip.parent.mkdir(parents=True, exist_ok=True)
-        writer = imageio.get_writer(clip, fps=round(1.0 / live.step_dt))
+        def advance(step: int) -> None:
+            cmd_term.vel_command_b[:] = player.command_at(step * step_dt)
+            if push is not None and step == push[0]:
+                recovery_mod.apply_kick(robot, push[1], push[2])
+            with torch.inference_mode():
+                actions = policy(state["obs"])
+            state["obs"], _, _, _ = wrapper.step(actions)
+            if state["done"] is None and bool(termination.dones[target]):
+                state["done"] = step
+                state["terms"] = [t for t in termination.active_terms if bool(termination.get_term(t)[target])]
+
+        steps = num_steps if frames is None else frames
         try:
             for step in range(steps):
-                cmd_term.vel_command_b[:] = player.command_at(0.0)
-                with torch.no_grad():
-                    obs, _, _, _ = wrapper.step(policy(obs))
-                if move_camera is not None:
-                    eye, target = follow_view(robot.data.root_pos_w.torch[0], yaw, args.eye, args.lookat)
-                    # The capture reads eye/lookat once, on its first frame; the prim is what every
-                    # later frame comes from. Set both, so frame 0 is the shot too.
-                    live.video_recorder.cfg.eye, live.video_recorder.cfg.lookat = eye, target
-                    move_camera(eye=list(eye), target=list(target), camera_prim_path=camera_prim)
-                frame = env.render()
-                if frame is None:
-                    raise RuntimeError("env.render() returned no frame: no video backend "
-                                       "(launch with cameras enabled)")
-                writer.append_data(frame)
-                written += 1
-                delta = (robot.data.root_pos_w.torch[0] - start[0])[:2]
-                peak_forward = max(peak_forward, float(delta[0] * math.cos(yaw) + delta[1] * math.sin(yaw)))
-                if bool(live.termination_manager.dones[0]):
-                    resets += 1
-                    if first_reset_s is None:
-                        first_reset_s = round((step + 1) * live.step_dt, 4)
+                advance(step)
+                root = robot.data.root_pos_w.torch[target]
+                for index, offset in enumerate(views.values()):
+                    eye, aim = follow_view(root, yaw, offset, (0.0, 0.0, 0.2))
+                    cams.set_view(index, eye, aim)
+                for writer, frame in zip(writers, cams.render()):
+                    writer.append_data(frame)
+            if frames is not None and state["done"] is None:
+                advance(steps)
         finally:
-            writer.close()
-        if written != steps:
-            raise RuntimeError(f"clip has {written} frames, expected {steps}: the rollout was cut short")
-        if not clip.exists() or clip.stat().st_size == 0:
-            raise RuntimeError(f"no clip was written to {clip}")
-        # Forward means along the robot's spawn heading, so a turned robot reads as its own path.
-        delta = (robot.data.root_pos_w.torch[0] - start[0])[:2]
-        net_forward = float(delta[0] * math.cos(yaw) + delta[1] * math.sin(yaw))
-        return {
-            "speed_mps": speed, "terrain": cell["terrain"], "in_recipe_box": in_recipe_box(speed, command_box),
-            "command_box_mps": command_box, "num_envs": live.num_envs, "seconds": args.seconds,
-            "frames": written, "fps": round(1.0 / live.step_dt, 4),
-            "forward_displacement_m": round(peak_forward, 4),
-            "forward_speed_mps": round(peak_forward / args.seconds, 4),
-            "net_forward_m": round(net_forward, 4),
-            "resets": resets, "first_reset_s": first_reset_s,
-            "checkpoint": checkpoint,
-            "clip": str(clip), "clip_bytes": clip.stat().st_size if clip.exists() else 0,
-            "camera": {"follow": args.follow, "camera_prim": camera_prim,
-                       "eye": [float(v) for v in args.eye], "lookat": [float(v) for v in args.lookat],
-                       "frame": "offsets from the robot root (spawn frame)" if args.follow
-                                else "absolute world points"},
-            "terrain_size_m": (cfg.scene.terrain.terrain_generator.size[0]
-                               if cfg.scene.terrain.terrain_generator is not None else None),
-        }
+            for writer in writers:
+                writer.close()
+        shots = []
+        for index, (view, clip) in enumerate(zip(views, clips)):
+            if not clip.exists() or clip.stat().st_size == 0:
+                raise RuntimeError(f"no clip was written to {clip}")
+            shot = {"view": view, "clip": str(clip), "env": target, "spawn_yaw": yaw, "frames": steps,
+                    "fps": round(1.0 / step_dt, 4), "blank_frames": cams.blank[index],
+                    "clip_bytes": clip.stat().st_size, "replay_first_done": state["done"],
+                    "replay_terminations": state["terms"], "perturbation": perturbation}
+            if frames is not None:
+                shot["not_reproduced"] = state["done"] != frames
+            shots.append(shot)
+        return shots
     finally:
-        (wrapper if wrapper is not None else env).close()
+        wrapper.close()
+
+
+def first_failed(per_env: list[dict]) -> dict | None:
+    """The failed env with the smallest ``first_done``, lowest env index on a tie; None if none failed."""
+    failed = [row for row in per_env if row["failed"]]
+    return min(failed, key=lambda row: (row["first_done"], row["env"])) if failed else None
+
+
+def failure_stem(row: dict) -> str:
+    """Clip name stem of a failure replay: env index and the termination terms that fired."""
+    return f"fail_env{row['env']}_{'+'.join(row['terminations']) or 'unknown'}"
 
 
 def run(args) -> dict:
-    """Shoot every cell and return the manifest."""
-    speeds = parse_speeds(args.speeds)
-    terrains = parse_terrains(args.terrains)
+    """Protocol line: replay the protocol's timeline with 3 cameras on one env per replay.
+
+    One replay per terrain column (cameras follow the column's first env, full episode). With
+    ``--eval-json`` and at least one failed env, one more replay follows the first failed env and
+    stops after the frame of step ``first_done - 1``: the step ``first_done`` itself is the
+    auto-reset respawn and is never rendered.
+    """
+    import yaml
+
+    from evaluation import suites
+
+    path = pathlib.Path(__file__).with_name("protocols") / f"{args.protocol}.yaml"
+    protocol = yaml.safe_load(path.read_text(encoding="utf-8"))
+    names = suites.SUITES[protocol["suite"]][0]
+    try:
+        columns = suites.resolve_terrains(
+            args.terrains, names, (protocol.get("suite_layout") or {}).get("default_terrains"))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    selection = None if columns == list(names) else columns
     views = selected_views(args)
-    matrix = [{**cell, "view": view} for cell in cells(speeds, terrains) for view in views]
     if args.dry_run:
-        return {"dry_run": True, "cells": matrix}
-    shots = []
+        return {"dry_run": True, "protocol": args.protocol, "mode": args.mode,
+                "terrains": columns, "views": list(views)}
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {"task": args.task, "seed": args.seed, "experiment": args.experiment_source, "cells": shots}
-    for cell in matrix:
-        view = cell["view"]
-        shot_args = argparse.Namespace(**vars(args))
-        shot_args.eye = views[view]
-        shot_args.lookat = args.lookat if args.lookat is not None else (
-            DEFAULT_LOOKAT if view == "custom" else (0.0, 0.0, 0.2))
-        shot_args.out_dir = pathlib.Path(args.out_dir) if view == "custom" else pathlib.Path(args.out_dir) / view
-        print(f"[VIDEO-MATRIX] shooting {cell['speed']:g} m/s on {cell['terrain']} ({view})", flush=True)
-        shots.append({**record_cell(cell, shot_args), "view": view})
-        # Keep completed clips indexed if a later cell or the encoder fails.
-        (args.out_dir / "matrix.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    return {**manifest, "grids": compose_grids(shots, args)}
+    manifest = {"task": args.task, "seed": args.seed, "experiment": args.experiment_source,
+                "protocol": args.protocol, "mode": args.mode, "terrains": columns, "cells": []}
+    for col, terrain in enumerate(columns):
+        print(f"[VIDEO-MATRIX] protocol replay on {terrain} ({args.mode})", flush=True)
+        shots = replay(args, protocol, selection, views, stem=f"{terrain}_protocol", column=col)
+        manifest["cells"] += [{**shot, "terrain": terrain} for shot in shots]
+        (args.out_dir / "matrix.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if args.eval_json is not None:
+        report = json.loads(pathlib.Path(args.eval_json).read_text(encoding="utf-8"))
+        if (report["protocol"], report["mode"], report["seed"]) != (protocol["name"], args.mode, args.seed):
+            raise SystemExit(f"{args.eval_json} was not measured under this protocol, mode and seed")
+        per_env = report["report_only"]["per_env"]
+        row = first_failed(per_env)
+        manifest["failure"] = {
+            "failed_envs": sum(item["failed"] for item in per_env),
+            "recorded_env": row["env"] if row else None,
+            "scope": "first failed env only; never_recovered envs are not recorded",
+        }
+        manifest["failure_clips"] = []
+        if row is not None:
+            stem = failure_stem(row)
+            print(f"[VIDEO-MATRIX] failure replay on env {row['env']} ({stem})", flush=True)
+            manifest["failure_clips"] = replay(args, protocol, selection, views, stem=stem,
+                                               env=row["env"], frames=row["first_done"])
+    return manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -360,27 +251,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", "--ckpt", help="policy checkpoint; required unless --dry-run")
     parser.add_argument("--checkpoint-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--exp", type=pathlib.Path, help="Standalone experiment for a historical checkpoint.")
-    parser.add_argument("--speeds", default="0.5,1.5,3", help="comma-separated target speeds [m/s] (grid rows)")
-    parser.add_argument("--terrains", default=PLANE,
-                        help="comma-separated terrain gears: plane, or any suite column name")
-    parser.add_argument("--seconds", type=float, default=10.0, help="clip length [s]")
-    parser.add_argument("--num_envs", type=int, default=1)
+    parser.add_argument("--protocol", default="locomotion_eval_v3",
+                        help="protocol whose command timeline, episode length, env count and spawn "
+                             "headings the protocol line replays")
+    parser.add_argument("--mode", choices=("nominal", "robust"), default="nominal",
+                        help="protocol line only: robust adds the protocol's recovery push")
+    parser.add_argument("--terrains", default=None,
+                        help="suite columns, comma-separated, or 'all'; default is the protocol's own")
+    parser.add_argument("--eval-json", type=pathlib.Path, default=None,
+                        help="the eval.json of this run. Given, the first failed env in its "
+                             "report_only.per_env gets a failure replay. Not given, no failure clips")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--follow", action=argparse.BooleanOptionalAction, default=True,
-                        help="chase camera: eye/lookat are offsets from the robot root (default). "
-                             "--no-follow makes them absolute world points, and the robot leaves "
-                             "the frame within seconds at speed")
     parser.add_argument("--views", default=",".join(DEFAULT_VIEWS),
-                        help="comma-separated grid columns: side,front,rear_oblique")
-    parser.add_argument("--eye", type=float, nargs=3, default=None,
-                        help="camera position [m]: offset from the robot when --follow, world point otherwise")
-    parser.add_argument("--lookat", type=float, nargs=3, default=None,
-                        help="camera target [m]: offset from the robot when --follow, world point otherwise")
+                        help="comma-separated camera views: side,front,rear_oblique")
     parser.add_argument("--out_dir", type=pathlib.Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--allow-drift", action="store_true",
                         help="Allow recording when training-time inference config differs from the Run.")
     parser.add_argument("--dry_run", action="store_true",
-                        help="print the matrix and exit; launches no simulator")
+                        help="print the resolved protocol, mode, terrains and views, then exit; launches no simulator")
     return parser
 
 
@@ -390,10 +278,6 @@ def main() -> None:
 
     AppLauncher.add_app_launcher_args(parser)
     args = parser.parse_args()
-    if args.num_envs < 1:
-        parser.error("--num_envs must be positive")
-    if args.seconds <= 0:
-        parser.error("--seconds must be positive")
     if not args.dry_run and not args.checkpoint:
         parser.error("--checkpoint is required to shoot a clip")
     if args.dry_run:
@@ -408,23 +292,16 @@ def main() -> None:
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
     args.task = experiment_task(files[0])
+    args.experiment_files = files
     # rgb_array frames come from the recorder, which needs cameras regardless of --headless.
     args.enable_cameras = True
     if find_spec("isaacsim") is None:
         raise SystemExit("Isaac Sim/Kit is unavailable. Video recording requires it.")
     launcher = AppLauncher(args)
     app = launcher.app
+    args.sim_device = launcher.device
     try:
-        from evaluation.experiment_eval import checkpoint_signature, checkpoint_snapshot, configurations
-
-        args.base_env_cfg, args.base_runner_cfg, _, config_check, _ = configurations(
-            files, play=True, checkpoint=checkpoint, allow_drift=args.allow_drift
-        )
-        args.experiment_source["config_check"] = config_check
-        args.base_env_cfg.sim.device = launcher.device
-        args.checkpoint_stream, args.checkpoint_binding = checkpoint_snapshot(checkpoint, args.checkpoint_sha256)
-        args.expected_signature = checkpoint_signature(args.checkpoint_stream, args.checkpoint_binding)
-        # Gears are validated only now: naming a suite column imports the suite, and that import
+        # Terrain columns are resolved only now: naming one imports the suite, and that import
         # chain must not run before the app, or Kit's own USD stack comes up poisoned (pitfalls P003).
         manifest = run(args)
         args.out_dir.mkdir(parents=True, exist_ok=True)

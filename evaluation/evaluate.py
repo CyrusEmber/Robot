@@ -34,8 +34,8 @@ def _run(command: list[str], output: Path, log_name: str) -> int:
     return code
 
 
-def _resolve_terrains(protocol: str, cli_value: str | None) -> tuple[list[str], bool]:
-    """Resolve ``--terrains`` to column names; the bool says the user picked them explicitly.
+def _resolve_terrains(protocol: str, cli_value: str | None) -> list[str]:
+    """Resolve ``--terrains`` to column names.
 
     Without a value the protocol's ``suite_layout.default_terrains`` is used, else every column.
     On a terminal the columns are listed and Enter keeps that default; not on a terminal, nothing
@@ -49,14 +49,14 @@ def _resolve_terrains(protocol: str, cli_value: str | None) -> tuple[list[str], 
     if columns is None:
         if cli_value is not None:
             raise ValueError(f"protocol {protocol} has no terrain suite; --terrains is not applicable")
-        return [], False
+        return []
     default = (spec.get("suite_layout") or {}).get("default_terrains") or columns
     unknown = [t for t in default if t not in columns]
     if unknown:
         raise ValueError(f"protocol {protocol} default_terrains {unknown} not in suite columns {columns}")
 
     if cli_value is not None:
-        return suites.resolve_terrains(cli_value, columns), True
+        return suites.resolve_terrains(cli_value, columns)
     if sys.stdin.isatty():
         print(f"Terrain columns of suite ({len(columns)}): {', '.join(columns)}")
         try:
@@ -64,9 +64,42 @@ def _resolve_terrains(protocol: str, cli_value: str | None) -> tuple[list[str], 
         except EOFError:
             answer = ""
         if answer:
-            return suites.resolve_terrains(answer, columns), True
+            return suites.resolve_terrains(answer, columns)
     print(f"Terrains: {','.join(default)} (default)", flush=True)
-    return list(default), False
+    return list(default)
+
+
+def _protocol_video_problem(matrix: dict, report: dict | None, terrains: list[str]) -> str | None:
+    """Why a protocol-line matrix is incomplete, or None.
+
+    ``report`` is eval.json; without it (metrics failed) only the whole-episode clips are counted.
+    """
+    from evaluation.video_matrix import failure_stem, first_failed
+
+    cells = matrix["cells"]
+    clips = [Path(cell["clip"]) for cell in cells]
+    if len(set(clips)) != 3 * len(terrains) or {cell["terrain"] for cell in cells} != set(terrains):
+        return f"expected 3 clips on each of {sorted(terrains)}, got {len(set(clips))}"
+    shots = matrix.get("failure_clips", [])
+    if not all(file.is_file() for file in clips + [Path(shot["clip"]) for shot in shots]):
+        return "a recorded clip is missing on disk"
+    stale = [shot["clip"] for shot in shots if shot.get("not_reproduced")]
+    if stale:
+        return f"failure replay did not end at eval.json's first_done (not_reproduced): {stale}"
+    if report is None:
+        return None
+    num_steps = report["conditions"]["metrics"]["num_steps"]
+    short = [cell["clip"] for cell in cells if cell["frames"] != num_steps]
+    if short:
+        return f"whole-episode clips must have {num_steps} frames: {short}"
+    row = first_failed(report["report_only"]["per_env"])
+    if row is None:
+        return "failure clips recorded but eval.json has no failed env" if shots else None
+    stem = failure_stem(row)
+    if len(shots) != 3 or any(shot["env"] != row["env"] or shot["frames"] != row["first_done"]
+                              or not Path(shot["clip"]).name.startswith(stem) for shot in shots):
+        return f"expected 3 failure clips of {row['first_done']} frames on env {row['env']} ({stem})"
+    return None
 
 
 def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str = "robust", *, exp: Path | None = None,
@@ -74,9 +107,9 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
              terrains: str | None = None) -> int:
     """Collect metrics and video, returning nonzero if either child fails.
 
-    ``--terrains`` reaches the metrics as resolved. The video gets it only when it was picked
-    explicitly (on the command line or at the terminal prompt); otherwise the video keeps its own
-    default of the recipe's plane, and the clip check expects exactly that one ground.
+    ``--terrains`` reaches both children as resolved. The video replays the same protocol, mode and
+    seed (3 cameras per column, plus a failure replay of the first failed env when metrics succeeded),
+    and the clip check counts those clips, not the constant-speed matrix.
     """
     checkpoint = checkpoint.resolve()
     source = experiment_source(checkpoint, experiment_files(checkpoint, exp))
@@ -88,7 +121,7 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
     if protocol not in PROTOCOLS:
         raise ValueError(f"Unknown evaluation protocol: {protocol}")
-    terrain_names, user_picked = _resolve_terrains(protocol, terrains)
+    terrain_names = _resolve_terrains(protocol, terrains)
 
     output = checkpoint.parent / "evaluation" / eval_dir_name(mode)
     output.mkdir(parents=True)
@@ -117,28 +150,24 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
         metrics_code = metrics_code or 1
         print(f"Evaluation failed or produced no report. See {metrics_dir / 'eval.log'}", file=sys.stderr)
 
-    video_args = ["--terrains", ",".join(terrain_names)] if user_picked and terrain_names else []
+    eval_json = metrics_dir / "eval.json"
+    report = json.loads(eval_json.read_text(encoding="utf-8")) if metrics_code == 0 and eval_json.is_file() else None
+    video_args = ["--protocol", protocol, "--mode", mode]
+    if terrain_names:
+        video_args += ["--terrains", ",".join(terrain_names)]
+    if report is not None:
+        video_args += ["--eval-json", str(eval_json)]
     video_code = _run([sys.executable, str(_REPO / "evaluation/video_matrix.py"), *common,
                        *experiment, "--out_dir", str(video_dir), *video_args], video_dir, "video.log")
     matrix_path = video_dir / "matrix.json"
-    # the grounds the video was asked for: the picked columns, else the recipe's own plane
-    video_terrains = set(terrain_names) if user_picked and terrain_names else {"plane"}
     if video_code == 0 and matrix_path.is_file():
         matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-        clips = [Path(cell["clip"]) for cell in matrix["cells"]]
-        grids = [Path(grid) for grid in matrix.get("grids", [])]
-        # one grid per terrain (at most three speeds a page); nine clips per terrain. The names are
-        # checked too: a plane and a flat-column board both give nine clips and one grid.
-        expected_clips, expected_grids = 9 * len(video_terrains), len(video_terrains)
-        shot = {cell["terrain"] for cell in matrix["cells"]}
-        if (len(set(clips)) == expected_clips and len(grids) == expected_grids and shot == video_terrains
-                and all(file.is_file() for file in clips + grids)):
+        problem = _protocol_video_problem(matrix, report, terrain_names)
+        if problem is None:
             print(f"Video matrix: {matrix_path}", flush=True)
         else:
             video_code = 1
-            print(f"Incomplete video matrix: expected {expected_clips} clips on {sorted(video_terrains)} and "
-                  f"{expected_grids} grids, got {len(set(clips))} clips on {sorted(shot)} and {len(grids)} "
-                  f"grids. See {matrix_path}", file=sys.stderr)
+            print(f"Incomplete video matrix: {problem}. See {matrix_path}", file=sys.stderr)
     else:
         video_code = video_code or 1
         print(f"Recording failed or produced no matrix. See {video_dir / 'video.log'}", file=sys.stderr)
