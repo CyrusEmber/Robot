@@ -1,7 +1,7 @@
 ---
 id: eval-terrain-selection
 title: eval 统一套件、选地形、多朝向，训练同步随机朝向
-scope: evaluation/suites.py, evaluation/eval.py, evaluation/evaluate.py, evaluation/video_matrix.py, evaluation/protocols/, evaluation/protocol_anchors.json, experiments/lizard2/, README.md, tests/
+scope: evaluation/suites.py, evaluation/eval.py, evaluation/evaluate.py, evaluation/video_matrix.py, evaluation/protocols/, experiments/lizard2/, README.md, tests/
 status: in-progress
 landing: README.md
 next: 执行中——suites.py 加 v3 → locomotion yaw reset → eval.py --terrains → protocol v5 → video_matrix.py v3 → evaluate.py 转发 → tests。
@@ -43,7 +43,7 @@ close_when: v5 下 flat 单列 30 s 无出界终止；各朝向 env 的出生高
 1. 新套件 `lizard_suite_v3`（列序固定）：flat、slope_5deg、slope_10deg、inv_slope_10deg、stairs_10cm、stairs_20cm、inv_stairs_10cm、rough_a、rough_b、gap_20cm、gap_40cm。tile 仍 16 m，几何参数照 v2。倒置列是新增，不改旧列。
 2. 可走距离：只加宽整网格外圈 `border_width`，约 30 m，不放大 tile。外圈是平板，网格量几乎不变。取代之前的 40 m tile 加逐列 border 补偿方案。
 3. 朝向（改）：不在复位后补写姿态，改在事件层。eval 把 `reset_base` 的 func 换成确定性 yaw 版本：yaw = 列内序号 x 45°，位置、速度范围照旧。构造期复位和 rollout 自动复位走同一函数，不会被冲回 0。yaw 的取值定义放 `locomotion/` 下一处，训练取同区间随机，eval 取 8 个等间隔点。待核：换事件函数是否触发推理配置漂移检查（`configurations(... allow_drift)` 与 `apply_eval_mode` 的先后），闸门不放宽。`reset_root_state_uniform` 对全体 env 共用一个区间采样，给不出列内第 k 个取第 k 个角度，所以不能直接用。
-4. 新协议 `locomotion_eval_v5`：时间线、阈值、DR、指标口径逐字照抄 v3，只换套件。v3/v4 冻结不动，不混表。`suite_expected` 按列记 cfg_digest 和 geometry_digest，选子集只核所选列，闸门不放宽。`protocol_anchors.json` 加 v5。
+4. 新协议 `locomotion_eval_v5`：时间线、阈值、DR、指标口径逐字照抄 v3，只换套件。v3/v4 冻结不动，不混表。`suite_expected` 按列记 cfg_digest 和 geometry_digest，选子集只核所选列，闸门不放宽。
 5. `--terrains`（改）：列名逗号分隔，或 `all`，指标默认 `flat`。`evaluate.py` 在 tty 下列出各列让用户确认，回车取默认；非 tty 不阻塞，用默认并打印所选。
    - 传给 `eval.py`：所选原样传。
    - 传给 `video_matrix.py`：用户显式给了 `--terrains`（含 tty 里改选）就原样传；未给（含回车取默认）则不传，视频走自己的默认 plane。

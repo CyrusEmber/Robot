@@ -5,7 +5,7 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 1. **定义机体**。在 [圆足机体](robots/lizard2/round_feet/robot.py) 定义资产、身体部位、动作关节顺序、默认缩放/限幅和 PD。
 2. **定义实验**。在 [v7 实验](experiments/lizard2/flat_v7.py) 绑定 `ROBOT = lizard2_round_feet`，配置观测、动作、奖励、终止、随机化和 PPO。试新想法直接复制实验文件改参数即可；改机体只改机体模块。
 3. **训练**。运行 `.\train.cmd --exp experiments/lizard2/flat_v7.py --viz none`。只训练，不串接评测，训完按下一步手动评测。训练接受工作区改动，每个 Run 在仓根 `runs/`（本机，不入库，首次训练自动创建；`--output-root` 可覆盖）下独立保存生效配置、Git 差异、接口签名、权重和 TensorBoard。
-4. **评测和看片**。运行 `.\eval.cmd --ckpt <Run/model_5999.pt> --protocol locomotion_eval_v3`。打开输出目录中的 `metrics/eval.json` 和 `video/` 下的 mp4。历史 v7 权重旁需要保留 `model_5999.pt.interface.json`，命令再加 `--exp experiments/lizard2/flat_v7.py`。2026-11-25 前训练的 Run 的 `provenance.json` 记的是旧路径 `rl_exp/lizard2_v7.py`，回读必须显式传 `--exp`。手动评测可选 `--mode nominal`。
+4. **评测和看片**。运行 `.\eval.cmd --ckpt <Run/model_5999.pt>`，默认协议 `locomotion_eval_v5`，指标默认只跑 flat 列，`--terrains all` 才是全部地形列。打开输出目录中的 `metrics/eval.json` 和 `video/` 下的 mp4。历史 v7 权重旁需要保留 `model_5999.pt.interface.json`，命令再加 `--exp experiments/lizard2/flat_v7.py`。2026-11-25 前训练的 Run 的 `provenance.json` 记的是旧路径 `rl_exp/lizard2_v7.py`，回读必须显式传 `--exp`。手动评测可选 `--mode nominal`。
 
 代码目录（`robots/`、`experiments/`、`locomotion/`、`evaluation/`、`tools/`、`blender/`、`tests/`）在仓根。训练输出根已迁到仓根 `runs/`（本机，不入库）。`rl_exp/` 已不存在：旧诊断目录 `rl_exp/out/` 与旧掌足母本 `rl_exp/lizard2_palm_spatial/` 都已压缩归档到本机 `archive/*.zip`（不入库），内容见[退网说明](archive/rl_exp-out-retired-20261202.md)；文档与记录里的 `rl_exp/...` 路径，对应 zip 内同一相对路径，解压到仓根即复原。现存的 Run 都在 `runs/`。
 
@@ -25,6 +25,10 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 
 对照使用相同的权重、协议、seed、框架和采样口径。
 
+## 工作重心
+
+以迭代机器人为主，修复框架为辅。每天的主线是改一个变量、短训、跑 flat 评测、看一个视频、写一行结论。框架、评测、仓库整理的改动只在阻塞这条主线时才做，做完立即回到训练。
+
 ## 实验何时需要人写字
 
 | 情况 | 人工记录 |
@@ -32,9 +36,9 @@ Windows 上先按 [本机路径示例](paths.example.yaml) 填写 `paths.yaml`�
 | 当天试完，普通失败或放弃 | 零手写文档、零强制提交。配置、代码差异、指标和视频由 Run 自行保存。 |
 | 值得搜索的小教训 | 可用一次 Git 提交保留实际改动，提交消息写工况、观察和放弃原因。需要恢复参数时可 revert，以后用 `git log --grep` 找回。 |
 | 未完，留给下次或交接 | 在 [work/](work/) 写一张 `<id>.md`，只写下一步、Run 路径和实际阻塞。做完删除，有重大结论时转成验收记录。 |
-| 采纳基线或否决一条重要路线 | 在 [acceptance/records/](acceptance/records/) 写一份短记录，写改动目的、Run 与权重位置、关键指标与看片观察、决定与适用范围。采纳时给实际运行的源码提交打一个 tag，并确认资产和权重可取且能加载。 |
+| 采纳基线或否决一条重要路线 | 在 [acceptance/records/](acceptance/records/) 写一份短记录，只写改了哪个变量、关键指标怎么变与看片观察、Run 与权重位置、决定与适用范围。采纳时给实际运行的源码提交打一个 tag，并确认资产和权重可取且能加载。评测协议、框架、仓库整理等基础设施决策不写记录，留给 Git 提交消息。 |
 
-只写半年后丢了会让人走弯路的决定。代码差异和零散结果留给 Git 与 Run。
+只写半年后丢了会让人走弯路的决定。代码差异和零散结果留给 Git 与 Run。进度以 `runs/` 里的 Run 数量和指标曲线衡量，不以记录篇数衡量。
 
 ## 资产与接口检查
 
