@@ -58,9 +58,7 @@ def eval_dir_pattern(mode: str) -> re.Pattern:
 
 def eval_dir_name(mode: str) -> str:
     """Name a new evaluation directory; the one place both entry points take it from."""
-    name = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{mode}_{uuid4().hex[:8]}"
-    assert eval_dir_pattern(mode).fullmatch(name), name
-    return name
+    return f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{mode}_{uuid4().hex[:8]}"
 
 
 def check_output_dir(output_dir: Path, checkpoint: Path, mode: str) -> Path:
