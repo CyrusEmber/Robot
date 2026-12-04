@@ -2,9 +2,9 @@
 id: new-dir-gate-and-eval-output
 title: 评测输出目录带 mode、限制 --output-dir、新建目录提交闸门、清理 runs/diagnose
 scope: AGENTS.md, evaluation/eval.py, evaluation/evaluate.py, evaluation/experiment_eval.py, hooks/pre-commit, tools/verify/check_new_dirs.py, tests/
-status: review
+status: done
 landing: AGENTS.md
-next: 已按审核意见修订：pre-commit 去 exec、AGENTS 只删 runs/diagnose 半句并补落点、--output-dir 整段正则校验、测试改走默认目录、-z 读 git。请用户确认 AGENTS.md 新措辞与放行落法；确认后按执行顺序动手。
+next: 已关闭。9eecb92、4a0593e 已推送；验证 10 已跑：pytest -m sim tests/test_experiment_wiring.py::test_one_ppo_update_and_reload 通过（2026-12-04，111 s），去掉 --output-dir 后默认目录 <run>/evaluation/*_robust_*/metrics 唯一匹配且 eval.json 可读；nominal 重跑落在 2026-12-04_14-45-09_nominal_eab7bad7，目录名 mode 与 eval.json 的 mode 一致，metrics/ 与 video/ 俱在。
 close_when: runs/diagnose 已清；评测默认目录名带 mode 且越界 --output-dir 被拒；新建目录提交闸门有破坏测试并通过；AGENTS.md 无 runs/diagnose 条文。
 ---
 
