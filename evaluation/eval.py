@@ -47,7 +47,7 @@ parser.add_argument("--checkpoint", "--ckpt", required=True, type=pathlib.Path)
 parser.add_argument("--checkpoint-sha256", help=argparse.SUPPRESS)
 parser.add_argument("--exp", type=pathlib.Path, help="Experiment definition for a historical checkpoint.")
 parser.add_argument("--output-dir", type=pathlib.Path, help=argparse.SUPPRESS)
-parser.add_argument("--protocol", default="locomotion_eval_v3")
+parser.add_argument("--protocol", default="locomotion_eval_v5")
 parser.add_argument("--mode", choices=("nominal", "robust"), default="robust")
 parser.add_argument("--seed", type=int, default=123)
 parser.add_argument("--envs_per_terrain", type=int, help="Environments per terrain. Defaults to the protocol value.")
@@ -312,8 +312,8 @@ def _rollout(wrapper, mbenv, robot, policy, player, cmd_term, scanner, center_ra
     frame the reward and the terminations actually saw. v1 sampled the pre-step
     state instead -- one ``step_dt`` early, and blind to each episode's terminal
     frame, which the auto-reset inside ``step()`` overwrites before it can be
-    read (see ``protocols/locomotion_eval_v3.yaml`` for why that last frame
-    matters to the fall window).
+    read (``metrics.fall_flags`` explains why that last frame matters to
+    the fall window).
     """
     series = {
         "lin_vel_b": [], "ang_vel_b": [], "cmd": [], "tilt_cos": [],

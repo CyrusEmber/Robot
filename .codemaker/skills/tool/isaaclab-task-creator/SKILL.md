@@ -28,7 +28,7 @@ description: >
    - 无需注册任务、无需清理工作区、无需手写版本文档。
    - Run 自动在仓根 `runs/`（首次训练自动创建）下记录 `resolved_cfg.yaml`、`provenance.json`、`git.diff`、`interface_signature.json`、权重和 TensorBoard。
 2. **改机体**：只改 `robots/<body.py>`，实验里保持 `ROBOT = <body_module>` 并在 `make_env_cfg()` 调用期读取 `ROBOT` 属性，不在模块导入期静态绑定。
-3. **评测与防漂移**：运行 `.\eval.cmd --ckpt <Run/model_N.pt> --protocol locomotion_eval_v3`。
+3. **评测与防漂移**：运行 `.\eval.cmd --ckpt <Run/model_N.pt>`，协议取入口默认值。
    - 造环境前会用训练口径比对 `resolved_cfg.yaml` 中的 `scene.robot`、`actions`、`observations`、`sim.dt`、`decimation` 与 `runner.clip_actions`；不一致默认拒绝，仅显式传 `--allow-drift` 才放行（`--exp` 不豁免漂移）。
 
 ## 框架硬事实（Isaac Lab 3.0 fork）

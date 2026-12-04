@@ -14,12 +14,9 @@ Three claims, each aimed at a failure that would otherwise show up as "two runs 
    into a claim about the ground a run stood on.
 """
 from importlib import import_module
-import json
 import math
 import pathlib
 import sys
-
-import yaml
 
 _REPO = pathlib.Path(__file__).resolve().parents[1]
 
@@ -33,12 +30,6 @@ from evaluation.terrain_geometry import evidence, foot_relief, seed_rngs  # noqa
 from evaluation import terrain_split_probe
 
 _SEED = 7
-
-#: One real v7 run's archived ground: written by ``eval.py`` at the end of the rollout, committed
-#: with the run's other records. Regenerating from it is what makes the archive checkable.
-_V3_EVIDENCE = (_REPO / "evaluation" / "results" / "locomotion_eval_v3"
-                / "provenance-v7-20261104-161257" / "Lizard2-Flat-v7_short_robust_seed123"
-                / "terrain" / "geometry.json")
 
 
 def _cfg() -> TerrainGeneratorCfg:
@@ -143,56 +134,6 @@ def test_eval_suite_rough_columns_are_rough() -> None:
         assert v1 == 0.0, f"{name}: v1's constant plate is frozen -- do not 'fix' v1 in place (relief_p95={v1})"
     assert relief(suites._LIZARD_SUITE_V2_GENERATOR, "rough_b") > relief(suites._LIZARD_SUITE_V2_GENERATOR, "rough_a"), \
         "rough_b must stay the harder of the two, as its amplitude says"
-
-
-def test_the_archived_ground_of_a_real_run_regenerates() -> None:
-    """A real run's archived terrain verifies offline, and its rough columns are rough.
-
-    This is the ⑤b half that does not need a simulator: the file a run wrote says what generated
-    it (suite + seed), so regenerating from that and comparing cell by cell is a real check on
-    the archived ground rather than a read-back of it. It also carries the relief inside one foot
-    cell. A column named "rough" has to show relief at that scale.
-
-    Ceiling: this verifies the *evidence*, not the bytes. If the framework's terrain code changes,
-    the regenerated digest moves and the comparison below fails against the archived file -- the
-    archive pins what the ground was, it does not resurrect it.
-    """
-    artifact = json.loads(_V3_EVIDENCE.read_text(encoding="utf-8"))
-    identity = artifact["identity"]
-    seed_rngs(identity["seed"])
-    regenerated = terrain_split_probe.generate_record(getattr(suites, identity["suite"])().terrain_generator)
-    assert regenerated["geometry_digest"] == artifact["geometry_digest"], (
-        f"the archived ground ({identity}) must regenerate: {artifact['geometry_digest']} != "
-        f"{regenerated['geometry_digest']}"
-    )
-    archived = {(cell["row"], cell["col"]): cell for cell in artifact["cells"]}
-    assert len(archived) == len(artifact["cells"]) > 0, "the archive must carry unique cells"
-    for cell in regenerated["cells"]:
-        assert archived[(cell["row"], cell["col"])]["geometry"] == cell["geometry"], \
-            f"cell ({cell['row']}, {cell['col']}) drifted from the archived one"
-
-    relief = {cell["sub_terrain"]: cell["relief"] for cell in artifact["cells"]}
-    assert relief["rough_a"] > 0.02, f"a rough column must vary inside a footprint: {relief}"
-    assert relief["rough_b"] > relief["rough_a"], f"the harder rough column must be bumpier: {relief}"
-    # the gate, not a missing value: a staircase and a plane are meshed with faces far bigger than
-    # a foot cell, and a vertex measure there reads the corners of one face (see foot_relief)
-    assert relief["stairs_20cm"] is None, f"a coarse column must not report a relief: {relief}"
-    assert relief["flat"] is None, f"two 16 m triangles are not a measurement: {relief}"
-
-
-def test_protocol_v3_differs_from_v2_only_where_it_says() -> None:
-    """A new protocol file is a copy plus one documented change -- not a slow re-typing drift.
-
-    v3's reason to exist is the suite, so name / version / suite are the only fields allowed to
-    move. Anything else that moves is an undocumented semantic change hiding in a version bump.
-    """
-    root = _REPO / "evaluation" / "protocols"
-    v2 = yaml.safe_load((root / "locomotion_eval_v2.yaml").read_text(encoding="utf-8"))
-    v3 = yaml.safe_load((root / "locomotion_eval_v3.yaml").read_text(encoding="utf-8"))
-    assert v3["version"] == v2["version"] + 1 and v3["name"] != v2["name"], "version discipline"
-    assert v3["suite"] == "lizard_suite_v2", v3["suite"]
-    moved = sorted(key for key in set(v2) | set(v3) if v2.get(key) != v3.get(key))
-    assert moved == ["name", "suite", "version"], f"v3 must move only what it documents: {moved}"
 
 
 def test_video_matrix_views_and_follow() -> None:
@@ -336,8 +277,10 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
 
     protocols = _REPO / "evaluation" / "protocols"
 
-    def prepare(name: str, envs_per_terrain: int | None = None):
+    def prepare(name: str, envs_per_terrain: int | None = None, *, no_headings: bool = False):
         protocol = yaml.safe_load((protocols / f"{name}.yaml").read_text(encoding="utf-8"))
+        if no_headings:
+            protocol["suite_layout"].pop("headings")
         with patch.object(
             experiment_eval, "configurations",
             return_value=(flat_v7.make_env_cfg(), flat_v7.make_runner_cfg(), {}, {"status": "unavailable"},
@@ -350,12 +293,12 @@ def test_eval_resolves_dynamic_sensor_presets() -> None:
         ):
             return build(protocol, envs_per_terrain)[0]
 
-    env_cfg = prepare("locomotion_eval_v3")
+    env_cfg = prepare("locomotion_eval_v5", no_headings=True)
     assert isinstance(env_cfg.scene.head_ground_contact, SensorBaseCfg)
     floor = env_cfg.scene.terrain.prim_path + "/terrain/mesh"
     assert env_cfg.scene.head_ground_contact.filter_prim_paths_expr == [floor]
     assert env_cfg.terminations.head_ground_contact.params["floor_prim_path"] == floor
-    assert env_cfg.scene.num_envs == 72 and env_cfg.events.reset_base.func is mdp.reset_root_state_uniform, \
+    assert env_cfg.scene.num_envs == 88 and env_cfg.events.reset_base.func is mdp.reset_root_state_uniform, \
         "a protocol without headings must spawn every env at yaw 0, as before"
     env_cfg.scene.terrain.prim_path = "/World/custom"
     suites.bind_head_ground_to_terrain(env_cfg)

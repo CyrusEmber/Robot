@@ -106,8 +106,8 @@ def fall_flags(
     The window counts *sampled* frames only, so the frame contract matters: a
     dwell-terminated episode whose bad run is exactly ``sustain_steps`` long
     measures as no-fall if its terminal frame is missing (that is the
-    Locomotion-Eval-v1 vs v2 difference -- see
-    ``protocols/locomotion_eval_v2.yaml``; the current protocol is v3).
+    Locomotion-Eval-v1 vs v2 difference; both protocols are retired,
+    the current one is v5).
 
     Args:
         tilt_cos: (T, N) cos of the tilt angle = -projected_gravity_b[:, 2].

@@ -251,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", "--ckpt", help="policy checkpoint; required unless --dry-run")
     parser.add_argument("--checkpoint-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--exp", type=pathlib.Path, help="Standalone experiment for a historical checkpoint.")
-    parser.add_argument("--protocol", default="locomotion_eval_v3",
+    parser.add_argument("--protocol", default="locomotion_eval_v5",
                         help="protocol whose command timeline, episode length, env count and spawn "
                              "headings the protocol line replays")
     parser.add_argument("--mode", choices=("nominal", "robust"), default="nominal",

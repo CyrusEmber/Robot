@@ -102,7 +102,7 @@ def _protocol_video_problem(matrix: dict, report: dict | None, terrains: list[st
     return None
 
 
-def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str = "robust", *, exp: Path | None = None,
+def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v5", mode: str = "robust", *, exp: Path | None = None,
              seed: int = 123, device: str | None = None, allow_drift: bool = False,
              terrains: str | None = None) -> int:
     """Collect metrics and video, returning nonzero if either child fails.
@@ -177,7 +177,7 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ckpt", type=Path, required=True)
-    parser.add_argument("--protocol", choices=PROTOCOLS, default="locomotion_eval_v3")
+    parser.add_argument("--protocol", choices=PROTOCOLS, default="locomotion_eval_v5")
     parser.add_argument("--mode", choices=("robust", "nominal"), default="robust")
     parser.add_argument("--exp", type=Path)
     parser.add_argument("--seed", type=int, default=123)

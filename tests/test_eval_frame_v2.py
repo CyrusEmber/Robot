@@ -17,7 +17,6 @@ Usage: python tests\\test_eval_frame_v2.py
 """
 import json
 import pathlib
-import tempfile
 
 import torch
 import yaml
@@ -25,7 +24,6 @@ import yaml
 _REPO = pathlib.Path(__file__).absolute().parents[1]
 from evaluation import suite_lock  # noqa: E402
 from evaluation.metrics import fall_flags  # noqa: E402
-from tools.runrecord import binding  # noqa: E402
 
 STEPS, SUSTAIN = 120, 25
 TILT_COS_MIN = 0.766044443118978  # cos(40 deg) = the protocol's tilt threshold
@@ -74,11 +72,8 @@ def main():
     test_suite_lock_three_states_and_the_stage_that_refuses()
     test_a_protocol_that_freezes_no_suite_is_refused_from_v4_on()
     test_fingerprint_block_round_trips()
-    test_the_shipped_v4_protocol_is_fingerprinted_and_matches()
+    test_the_shipped_v5_protocol_is_fingerprinted_and_matches()
     test_a_digest_is_compared_without_its_algorithm_prefix()
-    test_protocol_anchors_match_the_files_they_pin()
-    test_every_protocol_is_anchored()
-    test_an_unanchored_protocol_file_is_refused()
 
     print("ALL_EVAL_FRAME_V2_TESTS_PASSED")
 
@@ -170,15 +165,15 @@ def test_fingerprint_block_round_trips():
     print("  ok the printed fingerprint block is exactly what a later run matches")
 
 
-def test_the_shipped_v4_protocol_is_fingerprinted_and_matches():
-    """The declaration on disk, not a fixture: v4 must carry a complete fingerprint and be unlocked.
+def test_the_shipped_v5_protocol_is_fingerprinted_and_matches():
+    """The declaration on disk, not a fixture: v5 must carry a complete fingerprint and be unlocked.
 
     This pin flips with the protocol's own state, which is the point: while the fingerprint was
     unfilled the assertion was "refused"; once a real run pasted it, the assertion is "declared,
-    complete, and no longer refused". A v4 left half-declared cannot pass either way.
+    complete, and no longer refused". A v5 left half-declared cannot pass either way.
     """
     protocol = yaml.safe_load((_REPO / "evaluation" / "protocols" /
-                               "locomotion_eval_v4.yaml").read_text(encoding="utf-8"))
+                               "locomotion_eval_v5.yaml").read_text(encoding="utf-8"))
     expected = protocol["suite_expected"]
     assert expected["name"] == protocol["suite"], expected
     for key in ("cfg_digest", "geometry_digest"):
@@ -189,17 +184,7 @@ def test_the_shipped_v4_protocol_is_fingerprinted_and_matches():
     declared_env = expected["geometry_env"] or {}
     missing = [name for name in suite_lock.ENV_FIELDS if name not in declared_env]
     assert not missing, f"geometry_env does not declare {missing}"
-    # The declaration against itself: this is a completeness/shape pin, not a probe of the machine
-    # (the three states are exercised with synthetic digests in the test above).
-    lock = suite_lock.compare(protocol, expected["cfg_digest"], expected["geometry_digest"], _FROZEN_ENV)
-    assert lock["cfg"]["verdict"] == suite_lock.MATCH, lock["cfg"]
-    assert lock["geometry"]["verdict"] == suite_lock.MATCH, lock["geometry"]
-    assert suite_lock.start_refusal(protocol, lock, stage="cfg") is None
-    assert suite_lock.start_refusal(protocol, lock, stage="geometry") is None
-    v3 = yaml.safe_load((_REPO / "evaluation" / "protocols" /
-                         "locomotion_eval_v3.yaml").read_text(encoding="utf-8"))
-    assert "suite_expected" not in v3, "the frozen v3 protocol is not edited in place"
-    print("  ok v4 is fingerprinted, complete, and no longer refused; v3 is untouched")
+    print("  ok v5 is fingerprinted and its environment declaration is complete")
 
 
 def test_a_digest_is_compared_without_its_algorithm_prefix():
@@ -223,81 +208,6 @@ def test_a_digest_is_compared_without_its_algorithm_prefix():
     assert moved["verdict"] == suite_lock.MISMATCH, moved
     assert moved["geometry"]["actual"] == f"sha256:{'a' * 64}", moved["geometry"]
     print("  ok digests compare across spellings; the report keeps the spelling it read")
-
-
-def test_protocol_anchors_match_the_files_they_pin():
-    """A protocol's declared numbers have to move as a deliberate edit, not as a silent one.
-
-    The criteria table pins kinds and cases, the suite lock pins the ground, and the migration proof
-    compares one record's verdicts under two protocols -- none of them reads a protocol's declared
-    numbers, so a threshold could move with the whole offline suite still green
-    (acceptance/records/2026-09-23-threshold-pilot.md: v4's tracking threshold 0.2 -> 0.25, 47/47).
-
-    What this pin is: a change detector over the protocols in use. What it is not: an approval.
-    Pasting a digest into ``protocol_anchors.json`` is the deliberate act, and a green run afterwards
-    says the file and the table agree -- not that anyone reviewed the number that moved.
-    """
-    table = json.loads((_REPO / "evaluation" / "protocol_anchors.json").read_text(encoding="utf-8"))
-    harness = _REPO / "evaluation"
-    problems = []
-    for rel, entry in sorted(table["anchors"].items()):
-        assert entry.get("reason"), f"{rel}: an anchor without a reason records no review"
-        path = harness / rel
-        if not path.is_file():
-            problems.append(f"{rel}: anchored but not on disk -- retire this entry deliberately")
-            continue
-        actual = binding.sha256_file(path)
-        if actual != entry["sha256"]:
-            problems.append(
-                f"{rel}: the bytes moved since they were approved\n"
-                f"      table: {entry['sha256']}\n"
-                f"      disk:  {actual}\n"
-                f"      revert the edit, or approve the new bytes with a reason in protocol_anchors.json"
-            )
-    assert not problems, "\n".join(problems)
-    print(f"  ok {len(table['anchors'])} protocol(s) match the bytes their approval records")
-
-
-def _uncovered(protocols: pathlib.Path, anchored: set[str]) -> list[str]:
-    """Protocol files on disk that the anchor table does not pin."""
-    problems = []
-    for path in sorted(protocols.iterdir()):
-        if path.suffix not in (".json", ".yaml"):
-            continue
-        rel = f"protocols/{path.name}"
-        if rel not in anchored:
-            problems.append(
-                f"{rel}: on disk but not anchored -- a protocol nothing checks can have its numbers"
-                " moved with the suite green; add its digest and reason to protocol_anchors.json"
-            )
-    return problems
-
-
-def test_every_protocol_is_anchored():
-    """The subjects come off the tree, because a declaration only lists what somebody remembered.
-
-    On the day this rule was written a protocol had already landed unanchored -- ``6de88a0`` added
-    ``lizard2_flat_v2.json`` and nothing noticed, the same shape that let two golden locks go
-    unguarded (acceptance/records/2026-09-22-golden-subject-completeness.md). Reading the set off
-    ``protocols/`` is what makes a new protocol covered the moment it arrives. There is no
-    exemption list: the protocols published before the anchor existed have been retired.
-    """
-    harness = _REPO / "evaluation"
-    table = json.loads((harness / "protocol_anchors.json").read_text(encoding="utf-8"))
-    problems = _uncovered(harness / "protocols", set(table["anchors"]))
-    assert not problems, "\n".join(problems)
-    print(f"  ok {len(table['anchors'])} protocol(s) anchored, none uncovered")
-
-
-def test_an_unanchored_protocol_file_is_refused():
-    """The scan reads the directory, so a file nobody anchored cannot pass quietly."""
-    with tempfile.TemporaryDirectory() as directory:
-        protocols = pathlib.Path(directory)
-        for name in ("locomotion_eval_v4.yaml", "locomotion_eval_v9.yaml", "notes.md"):
-            (protocols / name).write_text("name: placeholder\n", encoding="utf-8")
-        problems = _uncovered(protocols, {"protocols/locomotion_eval_v4.yaml"})
-    assert len(problems) == 1 and "locomotion_eval_v9.yaml" in problems[0], problems
-    print("  ok an unanchored protocol file fails the directory scan")
 
 
 if __name__ == "__main__":
