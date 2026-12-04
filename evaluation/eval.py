@@ -20,7 +20,6 @@ import runpy
 import subprocess
 import sys
 import traceback
-import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -48,7 +47,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--checkpoint", "--ckpt", required=True, type=pathlib.Path)
 parser.add_argument("--checkpoint-sha256", help=argparse.SUPPRESS)
 parser.add_argument("--exp", type=pathlib.Path, help="Experiment definition for a historical checkpoint.")
-parser.add_argument("--output-dir", type=pathlib.Path)
+parser.add_argument("--output-dir", type=pathlib.Path, help=argparse.SUPPRESS)
 parser.add_argument("--protocol", default="locomotion_eval_v3")
 parser.add_argument("--mode", choices=("nominal", "robust"), default="robust")
 parser.add_argument("--seed", type=int, default=123)
@@ -60,7 +59,9 @@ parser.add_argument("--allow-drift", action="store_true",
 parser.add_argument("--print-suite-fingerprint", action="store_true")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
-from evaluation.experiment_eval import experiment_files, experiment_source, experiment_task
+from evaluation.experiment_eval import (
+    check_output_dir, eval_dir_name, experiment_files, experiment_source, experiment_task,
+)
 
 args_cli.checkpoint = args_cli.checkpoint.resolve()
 try:
@@ -68,7 +69,13 @@ try:
 except (OSError, ValueError, KeyError) as exc:
     parser.error(str(exc))
 args_cli.task = experiment_task(args_cli.experiment_files[0])
-args_cli.output_dir = args_cli.output_dir or args_cli.checkpoint.parent / "evaluation" / uuid.uuid4().hex[:8] / "metrics"
+if args_cli.output_dir is None:
+    args_cli.output_dir = args_cli.checkpoint.parent / "evaluation" / eval_dir_name(args_cli.mode) / "metrics"
+else:
+    try:
+        args_cli.output_dir = check_output_dir(args_cli.output_dir, args_cli.checkpoint, args_cli.mode)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 if find_spec("isaacsim") is None:
     raise SystemExit("Isaac Sim/Kit is unavailable. PhysX evaluation requires it.")

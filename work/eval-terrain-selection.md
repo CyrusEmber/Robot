@@ -86,6 +86,7 @@ close_when: v5 下 flat 单列 30 s 无出界终止；各朝向 env 的出生高
 ## 验证
 
 1. v3 不动：`--protocol locomotion_eval_v3` 的 `eval.json` 与改前逐位相同。
+   - 本条的验收证据 `runs/diagnose/verify-v3-unchanged/` 已于 2026-12-04 按用户决定删除（见 `work/new-dir-gate-and-eval-output.md`），不可找回。
 2. v5 flat 单列 30 s：`first_done` 全等于 `num_steps`，转弯和停车段有效样本非零。
 3. 各 yaw 的 env 出生高度一致，起步无穿模；倒台阶、倒坡出生在坑底，足端离坑壁有余量。
 4. 子集不变性：`rough_b` 单选与 `all` 中的 `rough_b` 几何摘要相同。

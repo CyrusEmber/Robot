@@ -5,11 +5,14 @@
 
 """Load a standalone experiment and check policy input and output order."""
 
+from datetime import datetime
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import sys
+from uuid import uuid4
 
 from locomotion.env import experiment_urdf, load_experiment, make_runner_cfg
 from locomotion.run import asset_fingerprints
@@ -46,6 +49,34 @@ def experiment_task(path: Path) -> str:
         return path.resolve().relative_to(_REPO / "experiments").with_suffix("").as_posix()
     except ValueError:
         return path.stem
+
+
+def eval_dir_pattern(mode: str) -> re.Pattern:
+    """Whole-name pattern of an evaluation directory for ``mode``: ``<timestamp>_<mode>_<8 hex>``."""
+    return re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}_\d{{2}}-\d{{2}}-\d{{2}}_{re.escape(mode)}_[0-9a-f]{{8}}")
+
+
+def eval_dir_name(mode: str) -> str:
+    """Name a new evaluation directory; the one place both entry points take it from."""
+    name = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{mode}_{uuid4().hex[:8]}"
+    assert eval_dir_pattern(mode).fullmatch(name), name
+    return name
+
+
+def check_output_dir(output_dir: Path, checkpoint: Path, mode: str) -> Path:
+    """Require ``<checkpoint dir>/evaluation/<eval dir name for mode>/metrics`` and return it resolved.
+
+    Both sides are resolved first and the evaluation directory name must match as a whole, so a
+    stray directory, a wrong mode or a lookalike name (``foo_robust_bar``) cannot stand in.
+    """
+    out = output_dir.resolve()
+    root = (checkpoint.parent / "evaluation").resolve()
+    if out.name != "metrics" or out.parent.parent != root or not eval_dir_pattern(mode).fullmatch(out.parent.name):
+        raise ValueError(
+            f"--output-dir must be {root}{os.sep}<timestamp>_{mode}_<id>{os.sep}metrics, got {out}. "
+            "Omit it to use the default."
+        )
+    return out
 
 
 def experiment_source(checkpoint: Path, files: tuple[Path, dict]) -> dict:

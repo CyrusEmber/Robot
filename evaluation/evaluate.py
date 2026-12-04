@@ -11,11 +11,10 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from uuid import uuid4
 
 import yaml
 
-from evaluation.experiment_eval import experiment_files, experiment_source
+from evaluation.experiment_eval import eval_dir_name, experiment_files, experiment_source
 from tools.runrecord.binding import sha256_file
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -91,8 +90,7 @@ def evaluate(checkpoint: Path, protocol: str = "locomotion_eval_v3", mode: str =
         raise ValueError(f"Unknown evaluation protocol: {protocol}")
     terrain_names, user_picked = _resolve_terrains(protocol, terrains)
 
-    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    output = checkpoint.parent / "evaluation" / f"{timestamp}_{uuid4().hex[:8]}"
+    output = checkpoint.parent / "evaluation" / eval_dir_name(mode)
     output.mkdir(parents=True)
     print(f"Evaluation directory: {output}", flush=True)
     metrics_dir, video_dir = output / "metrics", output / "video"

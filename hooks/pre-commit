@@ -1,3 +1,4 @@
 #!/bin/sh
-# Check the staged patch for whitespace errors.
-exec git diff --cached --check
+# Check the staged patch for whitespace errors and for new directories.
+git diff --cached --check || exit 1
+python tools/verify/check_new_dirs.py || exit 1

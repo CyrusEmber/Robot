@@ -147,13 +147,13 @@ def test_one_ppo_update_and_reload(tmp_path):
     assert list(run.glob("events.out.tfevents.*"))
     assert (run / "git.diff").is_file()
 
-    metrics = tmp_path / "metrics"
     rollout = subprocess.run(
         [sys.executable, "evaluation/eval.py", "--ckpt", str(run / "model_0.pt"), "--mode", "robust",
-         "--envs_per_terrain", "1", "--viz", "none", "--output-dir", str(metrics)],
+         "--envs_per_terrain", "1", "--viz", "none"],
         cwd=ROOT, env=env, capture_output=True, text=True, errors="replace", timeout=300,
     )
     assert rollout.returncode == 0, rollout.stdout + rollout.stderr
+    (metrics,) = (run / "evaluation").glob("*_robust_*/metrics")
     report = json.loads((metrics / "eval.json").read_text(encoding="utf-8"))
     assert report["num_envs"] == 9
     assert report["report_only"]["fall_clearance"]["valid_steps"] > 0
